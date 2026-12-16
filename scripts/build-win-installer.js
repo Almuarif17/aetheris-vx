@@ -25,15 +25,28 @@ const ebRes = spawnSync('npx', ['electron-builder', '--win', 'dir', '--x64', '--
 });
 if (ebRes.status !== 0) process.exit(ebRes.status || 1);
 
-// 2. Locate Linux-native makensis in electron-builder cache
-const nsisRoot = path.join(os.homedir(), '.cache', 'electron-builder', 'nsis', 'nsis-3.0.4.1');
-const makensis = path.join(nsisRoot, 'linux', 'makensis');
-if (!fs.existsSync(makensis)) {
-  console.error('ERROR: makensis not found at', makensis);
-  process.exit(1);
-}
+// 1b. Guarantee resources/app-update.yml exists inside unpacked payload for electron-updater!
+const resourcesDir = path.join(UNPACKED, 'resources');
+fs.mkdirSync(resourcesDir, { recursive: true });
+const publishUrl = (PKG.build && PKG.build.publish && PKG.build.publish[0] && PKG.build.publish[0].url)
+  || 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/';
+const appUpdateYml = [
+  `provider: generic`,
+  `url: ${publishUrl}`,
+  `updaterCacheDirName: aetheris-vx-updater`,
+  ``
+].join('\n');
+fs.writeFileSync(path.join(resourcesDir, 'app-update.yml'), appUpdateYml, 'utf8');
+console.log('Generated resources/app-update.yml ->', publishUrl);
 
-console.log('\n=== Compiling Modern UI 2 NSIS Setup Wizard (LZMA Solid) ===\n');
+// 2. Locate Linux-native makensis (electron-builder cache or system /usr/bin/makensis)
+const nsisRoot = path.join(os.homedir(), '.cache', 'electron-builder', 'nsis', 'nsis-3.0.4.1');
+const cachedMakensis = path.join(nsisRoot, 'linux', 'makensis');
+const useCached = fs.existsSync(cachedMakensis);
+const makensis = useCached ? cachedMakensis : 'makensis';
+const nsisEnv = useCached ? { ...process.env, NSISDIR: nsisRoot } : { ...process.env };
+
+console.log('\n=== Compiling Modern UI 2 NSIS Setup Wizard (Per-File LZMA for Optimal Delta Patches) ===\n');
 execFileSync(makensis, [
   '-V2',
   `-DOUT_FILE=${OUT_EXE}`,
@@ -42,7 +55,7 @@ execFileSync(makensis, [
   NSI
 ], {
   cwd: ROOT,
-  env: { ...process.env, NSISDIR: nsisRoot },
+  env: nsisEnv,
   stdio: 'inherit'
 });
 

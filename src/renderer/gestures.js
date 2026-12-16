@@ -8,7 +8,7 @@ window.AetherisGestures = (() => {
   function attach(options) {
     const {
       surface, getVideo, isLocked, isMiniPiP, getSettings, getState,
-      onTogglePlay, onRevealEdgeHud, onSeekDelta, onSeekAbsolute,
+      onTogglePlay, onDoubleTapCenter, onRevealEdgeHud, onSeekDelta, onSeekAbsolute,
       onVolumeChange, onBrightnessChange, onZoomChange, onPanChange,
       onHoldSpeedStart, onHoldSpeedChange, onHoldSpeedEnd,
       onScrubPreview, onScrubEnd, onRipple, onActivity
@@ -166,27 +166,32 @@ window.AetherisGestures = (() => {
       const now = performance.now();
       const zone = getZone(e.clientX, e.clientY);
       const settings = getSettings();
-      const step = settings.doubleTapSeek || 10;
+      const step = settings.normalSeekSec || settings.doubleTapSeek || 10;
 
-      if (now - lastTapTime < 260 && zone === lastTapZone && (zone === 'left' || zone === 'right')) {
+      if (now - lastTapTime < 260 && zone === lastTapZone) {
         if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
-        const delta = zone === 'right' ? step : -step;
-        seekAccum = (Math.sign(seekAccum) === Math.sign(delta) ? seekAccum : 0) + delta;
-        clearTimeout(seekAccumTimer);
-        seekAccumTimer = setTimeout(() => { seekAccum = 0; }, 750);
-        onSeekDelta(delta, seekAccum, zone);
-        onRipple(e.clientX, e.clientY, zone === 'right' ? `+${Math.abs(seekAccum)}s` : `-${Math.abs(seekAccum)}s`);
-        lastTapTime = now; lastTapZone = zone;
+        if (zone === 'center') {
+          // Double-tap center -> Toggle Fullscreen Mode!
+          if (onDoubleTapCenter) onDoubleTapCenter();
+          lastTapTime = 0; lastTapZone = '';
+        } else if (zone === 'left' || zone === 'right') {
+          const delta = zone === 'right' ? step : -step;
+          seekAccum = (Math.sign(seekAccum) === Math.sign(delta) ? seekAccum : 0) + delta;
+          clearTimeout(seekAccumTimer);
+          seekAccumTimer = setTimeout(() => { seekAccum = 0; }, 750);
+          onSeekDelta(delta, seekAccum, zone);
+          onRipple(e.clientX, e.clientY, zone === 'right' ? `+${Math.abs(seekAccum)}s` : `-${Math.abs(seekAccum)}s`);
+          lastTapTime = now; lastTapZone = zone;
+        }
       } else {
         lastTapTime = now; lastTapZone = zone;
         if (singleTapTimer) clearTimeout(singleTapTimer);
-        const delay = zone === 'center' ? 0 : 210;
-        const tapAction = () => {
+        // Short 220ms window allows Double-Tap Center = Fullscreen & Double-Tap Side = Seek cleanly
+        singleTapTimer = setTimeout(() => {
           singleTapTimer = null;
           if (settings.tapAction === 'hud') onRevealEdgeHud();
           else onTogglePlay();
-        };
-        if (delay === 0) tapAction(); else singleTapTimer = setTimeout(tapAction, delay);
+        }, 220);
       }
       mode = 'idle';
     }

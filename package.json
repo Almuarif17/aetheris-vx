@@ -1,6 +1,6 @@
 {
   "name": "aetheris-vx",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Aetheris VX — Flagship Next-Gen 3D Media & Sonic Engine for Windows 11 Pro x64 with embedded subtitle auto-detection, transparent 1x–5x hold-scroll speed dial, 3D Sonic Music Stage with fade-in/out & Windows Media Session controls, live motion previews, remappable hotkeys, minimal floating PiP, Kids Lock, Privacy Vault, and incremental delta auto-updates.",
   "main": "src/main.js",
   "author": "Aetheris Labs",
@@ -38,7 +38,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://updates.aetheris-vx.example/releases/"
+        "url": "https://github.com/Almuarif17/aetheris-vx/releases/latest/download/"
       }
     ],
     "win": {
