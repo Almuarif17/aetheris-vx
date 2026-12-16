@@ -90,14 +90,46 @@
       <main id="main-stage"></main>
     </div>
 
-    <!-- SMART CONTEXT-AWARE FLOATING QUICK-PLAY FAB (Hover -> Video / Music • Folder-Aware!) -->
-    <div id="quick-fab" title="Hover to resume last played Video or Music (Folder-Aware)">
-      <div class="fab-choices">
-        <button class="vx-btn sm primary" id="fab-resume-video" title="Resume Last Played Video"><span class="vx-ico sm" data-icon="video"></span> Video</button>
-        <button class="vx-btn sm" id="fab-resume-music" title="Resume Last Played Music"><span class="vx-ico sm" data-icon="music"></span> Music</button>
+    <!-- SMART CONTEXT-AWARE FLOATING QUICK-PLAY FAB (Strictly Smart per Page!) -->
+    <div id="quick-fab">
+      <div class="fab-choices" id="fab-choices">
+        <button class="vx-btn sm primary" id="fab-resume-video" data-tip="Resume Last Video"><span class="vx-ico sm" data-icon="video"></span> Video</button>
+        <button class="vx-btn sm" id="fab-resume-music" data-tip="Resume Last Music"><span class="vx-ico sm" data-icon="music"></span> Music</button>
       </div>
-      <button class="fab-main-orb" id="fab-main-btn" title="Resume Last Played"><span class="vx-ico lg" data-icon="play"></span></button>
+      <button class="fab-main-orb" id="fab-main-btn" data-tip="Quick Resume"><span class="vx-ico lg" id="fab-main-ico" data-icon="play"></span></button>
     </div>
+
+    <!-- DETACHED RESIZABLE FLOATING IN-APP VIDEO OVERLAY (TWO-FINGER SWIPE UP!) -->
+    <div id="detached-overlay" class="ov-curved">
+      <div id="detached-video-slot"></div>
+      <div class="detached-bar" id="detached-drag-bar">
+        <div style="display:flex;justify-content:space-between">
+          <button class="pip-ctrl-btn sm-pip" id="det-return-btn" data-tip="Return to Full Player"><span class="vx-ico sm" data-icon="expand"></span></button>
+          <button class="pip-ctrl-btn sm-pip" id="det-close-btn" data-tip="Close Floating Overlay"><span class="vx-ico sm" data-icon="close"></span></button>
+        </div>
+        <div style="display:flex;justify-content:center;gap:10px">
+          <button class="pip-ctrl-btn sm-pip" id="det-play-btn" data-tip="Play / Pause"><span class="vx-ico sm" data-icon="pause"></span></button>
+          <button class="pip-ctrl-btn sm-pip" id="det-mute-btn" data-tip="Mute / Unmute"><span class="vx-ico sm" data-icon="volHigh"></span></button>
+        </div>
+      </div>
+      <div class="detached-resize-handle" id="detached-resize-handle" data-tip="Drag to Resize (Max 55% Screen)"></div>
+    </div>
+
+    <!-- SMART PARENTAL / ALL-FOLDERS SIDE-SPLIT DRAWER FOR COPY & CUT -->
+    <aside id="transfer-split">
+      <div class="drawer-header">
+        <strong class="display-font" id="ts-title" style="color:var(--accent-1);font-size:13.5px">Copy / Move Files</strong>
+        <button class="vx-btn sm sq" id="ts-close" data-tip="Close"><span class="vx-ico sm" data-icon="close"></span></button>
+      </div>
+      <div style="padding:10px 12px;display:flex;gap:6px;border-bottom:1px solid var(--border-subtle)">
+        <button class="vx-btn sm primary" id="ts-mode-parental" style="flex:1">Parental Folders</button>
+        <button class="vx-btn sm" id="ts-mode-all" style="flex:1">All Folders</button>
+      </div>
+      <div style="padding:10px 12px;border-bottom:1px solid var(--border-subtle)">
+        <button class="vx-btn sm" id="ts-pick-custom" style="width:100%" data-tip="Open System Folder Dialog"><span class="vx-ico sm" data-icon="folder"></span> Select Directory Yourself...</button>
+      </div>
+      <div class="queue-scroll-list" id="ts-folder-list"></div>
+    </aside>
 
     <!-- PERSISTENT NOW-PLAYING MUSIC / BG AUDIO FLOATING BAR -->
     <div id="bg-audio-bar">
@@ -224,6 +256,13 @@
           <span id="gauge-volume-val" class="gauge-val mono">100%</span>
         </div>
 
+        <!-- LIVE RECORDING TIMER PILL (NOT INCLUDED IN RECORDED VIDEO!) -->
+        <div id="rec-pill">
+          <span class="rec-dot"></span>
+          <span class="mono" id="rec-timer">REC 00:00</span>
+          <button class="vx-btn sm danger" id="btn-stop-rec" style="padding:3px 9px" data-tip="Stop & Save Recording">Stop</button>
+        </div>
+
         <div id="flash-overlay"></div>
 
         <!-- SINGLE-LINE TOP HUD WITH MARQUEE TITLE (<=100 CHARS, NEVER WRAPS!) -->
@@ -237,7 +276,8 @@
             <button class="vx-btn sm" id="btn-eq-drawer"><span class="vx-ico sm" data-icon="eq"></span> EQ</button>
             <button class="vx-btn sm" id="btn-video-drawer"><span class="vx-ico sm" data-icon="sliders"></span> Studio</button>
             <button class="vx-btn sm" id="btn-bg-audio" data-hud-item="bgAudio" title="Background Audio"><span class="vx-ico sm" data-icon="headphones"></span></button>
-            <button class="vx-btn sm" id="btn-pip" data-hud-item="pip" title="Minimal Floating PiP"><span class="vx-ico sm" data-icon="pip"></span> PiP</button>
+            <button class="vx-btn sm" id="btn-detach-overlay" data-hud-item="detach" data-tip="Detach Floating Overlay (Two-Finger Swipe Up)"><span class="vx-ico sm" data-icon="detach"></span></button>
+            <button class="vx-btn sm" id="btn-pip" data-hud-item="pip" data-tip="Minimal Floating PiP [P]"><span class="vx-ico sm" data-icon="pip"></span> PiP</button>
           </div>
         </div>
 
@@ -261,7 +301,8 @@
             <div class="deck-group">
               <button class="vx-btn sm" id="btn-kids-lock" data-hud-item="kidsLock"><span class="vx-ico sm" data-icon="lock"></span> Lock</button>
               <button class="vx-btn sm" id="btn-ab-loop" data-hud-item="abLoop"><span class="vx-ico sm" data-icon="loop"></span> <span id="ab-lbl">A-B</span></button>
-              <button class="vx-btn sm sq" id="btn-screenshot" data-hud-item="screenshot" title="Screenshot"><span class="vx-ico sm" data-icon="camera"></span></button>
+              <button class="vx-btn sm sq" id="btn-screenshot" data-hud-item="screenshot" data-tip="Capture Screenshot [C]"><span class="vx-ico sm" data-icon="camera"></span></button>
+              <button class="vx-btn sm sq" id="btn-record-session" data-hud-item="record" data-tip="Record Video Clip Session"><span class="vx-ico sm" data-icon="record"></span></button>
               <button class="vx-btn sm" id="btn-sub-prev" data-hud-item="subNav">‹ Sub</button>
               <button class="vx-btn sm" id="btn-sub-next" data-hud-item="subNav">Sub ›</button>
             </div>
@@ -315,8 +356,11 @@
   <input type="file" id="web-sub-picker" accept=".srt,.vtt,.ass,.ssa,.smi,.sub,.sbv,.mpl,.txt" class="hidden" />
 
   <div id="modal-backdrop" class="modal-backdrop"><div id="modal-box" class="modal-box hard-3d"></div></div>
+  <div id="vx-tooltip"></div>
   <div id="toast-rack"></div>
 
+  <script src="themes.js"></script>
+  <script src="pro-extras.js"></script>
   <script src="icons.js"></script>
   <script src="qr.js"></script>
   <script src="subtitles.js"></script>

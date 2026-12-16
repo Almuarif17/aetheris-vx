@@ -11,6 +11,7 @@ window.AetherisGestures = (() => {
       onTogglePlay, onDoubleTapCenter, onRevealEdgeHud, onSeekDelta, onSeekAbsolute,
       onVolumeChange, onBrightnessChange, onZoomChange, onPanChange,
       onHoldSpeedStart, onHoldSpeedChange, onHoldSpeedEnd,
+      onTwoFingerUp, onTwoFingerSeek,
       onScrubPreview, onScrubEnd, onRipple, onActivity
     } = options;
 
@@ -28,6 +29,8 @@ window.AetherisGestures = (() => {
 
     const activeTouches = new Map();
     let initialPinchDist = 0, initialPinchZoom = 1;
+    let twoFingerStartMid = null, twoFingerTriggered = false;
+    let trackpadHorizAccum = 0, trackpadHorizLast = 0;
 
     function getZone(clientX, clientY) {
       const rect = surface.getBoundingClientRect();
@@ -47,10 +50,12 @@ window.AetherisGestures = (() => {
 
       activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activeTouches.size === 2) {
-        clearHoldTimer(); mode = 'pinch';
+        clearHoldTimer(); mode = 'two-finger';
         const pts = [...activeTouches.values()];
         initialPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         initialPinchZoom = getState().zoom || 1;
+        twoFingerStartMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        twoFingerTriggered = false;
         return;
       }
 
@@ -82,10 +87,26 @@ window.AetherisGestures = (() => {
       if (isLocked() || (isMiniPiP && isMiniPiP())) return;
 
       if (activeTouches.has(e.pointerId)) activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (mode === 'pinch' && activeTouches.size === 2) {
+      if (mode === 'two-finger' && activeTouches.size === 2) {
         const pts = [...activeTouches.values()];
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (initialPinchDist > 10) onZoomChange(Math.max(0.5, Math.min(4.0, initialPinchZoom * (dist / initialPinchDist))));
+        const midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
+        const mdx = midX - twoFingerStartMid.x, mdy = midY - twoFingerStartMid.y;
+        const pinchDelta = Math.abs(dist - initialPinchDist);
+
+        if (!twoFingerTriggered && mdy < -65 && Math.abs(mdy) > Math.abs(mdx) * 1.4 && pinchDelta < 45) {
+          twoFingerTriggered = true;
+          if (onTwoFingerUp) onTwoFingerUp();
+          return;
+        }
+        if (!twoFingerTriggered && Math.abs(mdx) > 55 && Math.abs(mdx) > Math.abs(mdy) * 1.4 && pinchDelta < 45) {
+          twoFingerTriggered = true;
+          if (onTwoFingerSeek) onTwoFingerSeek(mdx > 0 ? 1 : -1);
+          return;
+        }
+        if (!twoFingerTriggered && pinchDelta > 28 && initialPinchDist > 10) {
+          onZoomChange(Math.max(0.5, Math.min(4.0, initialPinchZoom * (dist / initialPinchDist))));
+        }
         return;
       }
 
@@ -153,7 +174,7 @@ window.AetherisGestures = (() => {
     function finishPointer(e, canceled) {
       activeTouches.delete(e.pointerId);
       if (mode === 'edge') { mode = 'idle'; return; }
-      if (mode === 'pinch') { if (activeTouches.size < 2) mode = 'idle'; pointerDown = false; return; }
+      if (mode === 'two-finger') { if (activeTouches.size < 2) mode = 'idle'; pointerDown = false; return; }
       if (!pointerDown || e.pointerId !== pointerId) return;
       clearHoldTimer();
       pointerDown = false;
@@ -210,6 +231,19 @@ window.AetherisGestures = (() => {
         if (nextIdx !== holdSpeedIndex) {
           holdSpeedIndex = nextIdx;
           onHoldSpeedChange(SPEED_LADDER[holdSpeedIndex]);
+        }
+        return;
+      }
+      // Trackpad Two-Finger Horizontal Swipe -> Fine Seek (Shift + Arrow equivalent!)
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5 && Math.abs(e.deltaX) > 4) {
+        const now = performance.now();
+        if (now - trackpadHorizLast > 350) trackpadHorizAccum = 0;
+        trackpadHorizLast = now;
+        trackpadHorizAccum += e.deltaX;
+        if (Math.abs(trackpadHorizAccum) >= 48) {
+          const dir = trackpadHorizAccum > 0 ? 1 : -1;
+          trackpadHorizAccum = 0;
+          if (onTwoFingerSeek) onTwoFingerSeek(dir);
         }
         return;
       }

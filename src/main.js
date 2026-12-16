@@ -5,7 +5,53 @@ const http = require('http');
 const os = require('os');
 const { spawn, execFileSync } = require('child_process');
 const crypto = require('crypto');
+const { Transform } = require('stream');
 const embeddedSubs = require('./embedded-subs');
+
+// .avxv Vault Header XOR Scramble Key (first 64KB scrambled so external players cannot open or thumbnail)
+const AVXV_KEY = Buffer.from('AetherisVX-Vault-Shield-2026-Key!', 'utf8');
+const AVXV_SCRAMBLE_BYTES = 65536;
+
+function xorScrambleInPlace(buf, fileOffset) {
+  if (fileOffset >= AVXV_SCRAMBLE_BYTES) return buf;
+  const limit = Math.min(buf.length, AVXV_SCRAMBLE_BYTES - fileOffset);
+  for (let i = 0; i < limit; i++) {
+    buf[i] ^= AVXV_KEY[(fileOffset + i) % AVXV_KEY.length];
+  }
+  return buf;
+}
+
+function toggleFileHeaderScramble(filePath) {
+  const fd = fs.openSync(filePath, 'r+');
+  try {
+    const stat = fs.fstatSync(fd);
+    const len = Math.min(AVXV_SCRAMBLE_BYTES, stat.size);
+    if (len <= 0) return;
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, 0);
+    xorScrambleInPlace(buf, 0);
+    fs.writeSync(fd, buf, 0, len, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function createAvxvUnscrambleStream(startOffset) {
+  let cursor = startOffset;
+  return new Transform({
+    transform(chunk, _, cb) {
+      if (cursor < AVXV_SCRAMBLE_BYTES) {
+        const copy = Buffer.from(chunk);
+        xorScrambleInPlace(copy, cursor);
+        cursor += copy.length;
+        cb(null, copy);
+      } else {
+        cursor += chunk.length;
+        cb(null, chunk);
+      }
+    }
+  });
+}
 
 let autoUpdater = null;
 try {
@@ -77,7 +123,7 @@ function extractMediaArgs(argv) {
   for (const arg of argv.slice(1)) {
     if (!arg || arg.startsWith('-')) continue;
     const ext = path.extname(arg).toLowerCase();
-    if ((VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext)) && fs.existsSync(arg)) found.push(path.resolve(arg));
+    if ((VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext) || ext === '.avxv') && fs.existsSync(arg)) found.push(path.resolve(arg));
   }
   return found;
 }
@@ -148,7 +194,9 @@ function startLocalMediaServer() {
         const stat = fs.statSync(filePath);
         const total = stat.size;
         const ext = path.extname(filePath).toLowerCase();
-        const mime = MIME_MAP[ext] || 'application/octet-stream';
+        const isAvxv = ext === '.avxv';
+        const hintExt = parsed.searchParams.get('ext') ? ('.' + parsed.searchParams.get('ext').toLowerCase()) : '.mp4';
+        const mime = isAvxv ? (MIME_MAP[hintExt] || 'video/mp4') : (MIME_MAP[ext] || 'application/octet-stream');
         const range = req.headers.range;
 
         if (range) {
@@ -168,14 +216,16 @@ function startLocalMediaServer() {
           req.on('close', () => stream.destroy());
           res.on('close', () => stream.destroy());
           stream.on('error', () => { try { res.end(); } catch {} });
-          stream.pipe(res);
+          if (isAvxv) stream.pipe(createAvxvUnscrambleStream(start)).pipe(res);
+          else stream.pipe(res);
         } else {
           res.writeHead(200, { 'Content-Length': total, 'Accept-Ranges': 'bytes', 'Content-Type': mime, 'Access-Control-Allow-Origin': '*' });
           const stream = fs.createReadStream(filePath, { highWaterMark: 512 * 1024 });
           req.on('close', () => stream.destroy());
           res.on('close', () => stream.destroy());
           stream.on('error', () => { try { res.end(); } catch {} });
-          stream.pipe(res);
+          if (isAvxv) stream.pipe(createAvxvUnscrambleStream(0)).pipe(res);
+          else stream.pipe(res);
         }
       } catch (err) { res.writeHead(500); res.end(String(err.message || err)); }
     });
@@ -501,6 +551,107 @@ ipcMain.handle('fs:save-screenshot', (_, { dataUrl, baseName }) => {
   const out = path.join(dir, `${safe}_${stamp}.png`);
   fs.writeFileSync(out, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
   return out;
+});
+
+// Dedicated System Folder for Session Recordings (Videos/Aetheris VX Recordings)
+function getRecordingsDir() {
+  const dir = path.join(app.getPath('videos'), 'Aetheris VX Recordings');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+ipcMain.handle('fs:save-recording', (_, { buffer, baseName }) => {
+  const dir = getRecordingsDir();
+  const safe = (baseName || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 42);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const fileName = `${safe}_REC_${stamp}.webm`;
+  const out = path.join(dir, fileName);
+  fs.writeFileSync(out, Buffer.from(buffer));
+  const st = fs.statSync(out);
+  const tok = registerMediaToken(out);
+  return {
+    id: crypto.createHash('md5').update(out).digest('hex'),
+    name: fileName, title: fileName.replace(/\.[^.]+$/, ''),
+    path: out, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${tok}&mode=HW`,
+    folder: dir, folderName: 'Aetheris VX Recordings',
+    ext: 'WEBM', kind: 'video', size: st.size, mtime: st.mtimeMs, isRecording: true
+  };
+});
+
+ipcMain.handle('fs:get-recordings', () => {
+  const dir = getRecordingsDir();
+  return scanDirectoryRecursive(dir, 1).map(x => ({ ...x, isRecording: true }));
+});
+
+ipcMain.handle('fs:parental-folders', () => {
+  const list = [];
+  for (const [label, key] of [['Downloads','downloads'],['Videos','videos'],['Music','music'],['Documents','documents'],['Desktop','desktop'],['Pictures','pictures']]) {
+    try { const p = app.getPath(key); if (p && fs.existsSync(p)) list.push({ label, path: p, parental: true }); } catch {}
+  }
+  return list;
+});
+
+ipcMain.handle('fs:copy-files', (_, { filePaths, destFolder }) => {
+  if (!destFolder || !fs.existsSync(destFolder)) throw new Error('Destination folder not found');
+  const copied = [];
+  for (const src of filePaths || []) {
+    if (!fs.existsSync(src)) continue;
+    let target = path.join(destFolder, path.basename(src));
+    if (fs.existsSync(target)) {
+      const ext = path.extname(src), base = path.basename(src, ext);
+      target = path.join(destFolder, `${base}_copy_${Date.now().toString().slice(-4)}${ext}`);
+    }
+    fs.copyFileSync(src, target);
+    copied.push(target);
+  }
+  return copied;
+});
+
+ipcMain.handle('fs:move-files', (_, { filePaths, destFolder }) => {
+  if (!destFolder || !fs.existsSync(destFolder)) throw new Error('Destination folder not found');
+  const moved = [];
+  for (const src of filePaths || []) {
+    if (!fs.existsSync(src)) continue;
+    let target = path.join(destFolder, path.basename(src));
+    if (path.resolve(src) === path.resolve(target)) continue;
+    if (fs.existsSync(target)) {
+      const ext = path.extname(src), base = path.basename(src, ext);
+      target = path.join(destFolder, `${base}_${Date.now().toString().slice(-4)}${ext}`);
+    }
+    try { fs.renameSync(src, target); }
+    catch { fs.copyFileSync(src, target); fs.unlinkSync(src); }
+    moved.push({ oldPath: src, newPath: target });
+  }
+  return moved;
+});
+
+// Real Disk-Level .avxv Vault Cloaking (Random Letters + .avxv + 64KB Header Scramble!)
+ipcMain.handle('vault:cloak', (_, filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) throw new Error('File not found');
+  const dir = path.dirname(filePath);
+  const origName = path.basename(filePath);
+  const origExt = path.extname(filePath).slice(1).toUpperCase() || 'MP4';
+  const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let rnd = '';
+  const bytes = crypto.randomBytes(18);
+  for (let i = 0; i < 18; i++) rnd += letters[bytes[i] % letters.length];
+  const cloakedPath = path.join(dir, `${rnd}.avxv`);
+  toggleFileHeaderScramble(filePath);
+  fs.renameSync(filePath, cloakedPath);
+  return { cloakedPath, originalName: origName, originalExt: origExt };
+});
+
+ipcMain.handle('vault:restore', (_, { cloakedPath, originalName }) => {
+  if (!cloakedPath || !fs.existsSync(cloakedPath)) throw new Error('Vault file not found');
+  const dir = path.dirname(cloakedPath);
+  const restoredPath = path.join(dir, path.basename(originalName || ('restored_' + Date.now() + '.mp4')));
+  toggleFileHeaderScramble(cloakedPath);
+  fs.renameSync(cloakedPath, restoredPath);
+  return restoredPath;
+});
+
+ipcMain.handle('vault:hash', (_, text) => {
+  return crypto.createHash('sha256').update('AetherisVX::Salt::2026::' + String(text || '').trim()).digest('hex');
 });
 
 ipcMain.handle('state:load', () => {

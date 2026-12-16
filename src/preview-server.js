@@ -44,12 +44,12 @@ const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent(parsed.pathname);
 
   if (urlPath === '/api/exe-info') {
-    const setupName = 'Aetheris-VX-Setup-2.2.0-Win11-x64.exe';
+    const setupName = 'Aetheris-VX-Setup-2.3.0-Win11-x64.exe';
     const setupPath = path.join(DIST_DIR, setupName);
     const exists = fs.existsSync(setupPath);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      exists, name: setupName, version: '2.2.0',
+      exists, name: setupName, version: '2.3.0',
       hasBlockmap: fs.existsSync(setupPath + '.blockmap'),
       size: exists ? fs.statSync(setupPath).size : 0,
       downloadUrl: exists ? `/dist/${setupName}` : ''
@@ -85,4 +85,4 @@ const server = http.createServer((req, res) => {
   serveFile(req, res, target);
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log(`Aetheris VX v2.2 Live Preview ready on http://0.0.0.0:${PORT}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`Aetheris VX v2.1 Live Preview ready on http://0.0.0.0:${PORT}`));
