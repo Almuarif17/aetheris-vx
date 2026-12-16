@@ -1,0 +1,55 @@
+{
+  "name": "aetheris-vx",
+  "version": "2.1.0",
+  "description": "Aetheris VX — Flagship Next-Gen 3D Media & Sonic Engine for Windows 11 Pro x64 with embedded subtitle auto-detection, transparent 1x–5x hold-scroll speed dial, 3D Sonic Music Stage with fade-in/out & Windows Media Session controls, live motion previews, remappable hotkeys, minimal floating PiP, Kids Lock, Privacy Vault, and incremental delta auto-updates.",
+  "main": "src/main.js",
+  "author": "Aetheris Labs",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "preview": "node src/preview-server.js",
+    "build:win": "node scripts/build-win-installer.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.aetherislabs.vx.player",
+    "productName": "Aetheris VX",
+    "copyright": "Copyright © 2026 Aetheris Labs",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/icon-256.png",
+      "assets/icon.ico",
+      "demo/**/*",
+      "!src/preview-server.js"
+    ],
+    "asarUnpack": [
+      "demo/**/*"
+    ],
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://updates.aetheris-vx.example/releases/"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    }
+  }
+}
