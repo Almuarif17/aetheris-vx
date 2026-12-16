@@ -1,0 +1,23 @@
+1
+00:00:00,500 --> 00:00:04,200
+Welcome to AETHERIS VX — Next-Gen 3D Media Engine for PC.
+
+2
+00:00:04,400 --> 00:00:08,500
+Tap or click the center to Pause & Play instantly.
+
+3
+00:00:08,700 --> 00:00:13,000
+Click and HOLD the left or right side for 2.0x Turbo Speed!
+
+4
+00:00:13,200 --> 00:00:17,200
+Double-click left or right to seek ±10s, or drag vertically for Brightness & 200% Volume Boost.
+
+5
+00:00:17,400 --> 00:00:21,000
+Drag this subtitle vertically to move it, or scroll over it to resize!
+
+6
+00:00:21,200 --> 00:00:23,800
+Switch between 5 Magical 3D Hard-Surface Themes anytime with [T].

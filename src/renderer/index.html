@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="obsidian-forge">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aetheris VX 2.1 — Next-Gen 3D Media & Sonic Engine</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="ambient-canvas"></canvas>
+
+  <div id="app-shell">
+    <!-- COMMERCIAL FRAMELESS TITLEBAR (ONLY visible in Library — hidden during Video & Music playback!) -->
+    <header id="titlebar">
+      <div class="brand-cluster">
+        <div class="brand-logo-wrap">
+          <img id="brand-icon-img" class="brand-logo" src="../../assets/icon-256.png" alt="Aetheris VX" />
+        </div>
+        <div class="brand-name-stack">
+          <span class="brand-title">AETHERIS VX</span>
+          <span class="brand-sub" id="env-badge">PRO ENGINE • v2.1.0 x64</span>
+        </div>
+      </div>
+
+      <div class="titlebar-center">
+        <div class="theme-dock" title="Switch Magical 3D Theme">
+          <button class="theme-orb active" data-theme-pick="obsidian-forge" style="background:linear-gradient(135deg,#00e5ff,#8b5cf6);color:#00e5ff" title="Obsidian Forge"></button>
+          <button class="theme-orb" data-theme-pick="aether-prism" style="background:linear-gradient(135deg,#f472ff,#22d3ee);color:#f472ff" title="Aether Prism"></button>
+          <button class="theme-orb" data-theme-pick="solaris-gold" style="background:linear-gradient(135deg,#ffe58f,#ff6b2b);color:#ffc247" title="Solaris Gold"></button>
+          <button class="theme-orb" data-theme-pick="emerald-cybercore" style="background:linear-gradient(135deg,#10f5a0,#00c4ff);color:#10f5a0" title="Emerald Cybercore"></button>
+          <button class="theme-orb" data-theme-pick="cryo-frost" style="background:linear-gradient(135deg,#ffffff,#0070f3);color:#0070f3" title="Cryo Frost"></button>
+        </div>
+        <button class="vx-btn sm primary" id="btn-quick-open"><span class="vx-ico sm" data-icon="openFile"></span> Open Media</button>
+      </div>
+
+      <div class="window-controls">
+        <button class="win-btn" id="win-pin" title="Pin Always on Top"><span class="vx-ico sm" data-icon="pin"></span></button>
+        <button class="win-btn" id="win-min" title="Minimize"><span class="vx-ico sm" data-icon="min"></span></button>
+        <button class="win-btn" id="win-max" title="Maximize / Restore"><span class="vx-ico sm" data-icon="max"></span></button>
+        <button class="win-btn close" id="win-close" title="Close"><span class="vx-ico sm" data-icon="close"></span></button>
+      </div>
+    </header>
+
+    <!-- MAIN WORKSPACE -->
+    <div id="workspace">
+      <aside id="sidebar">
+        <div class="nav-section-label">Library</div>
+        <button class="nav-item active" data-view="folders"><span class="vx-ico" data-icon="folder"></span> Folders <span class="nav-count mono" id="cnt-folders">0</span></button>
+        <button class="nav-item" data-view="videos"><span class="vx-ico" data-icon="video"></span> All Videos <span class="nav-count mono" id="cnt-videos">0</span></button>
+        <button class="nav-item" data-view="audio"><span class="vx-ico" data-icon="music"></span> Music & Sonic <span class="nav-count mono" id="cnt-audio">0</span></button>
+        <button class="nav-item" data-view="playlists"><span class="vx-ico" data-icon="star"></span> Favorites & History</button>
+
+        <div class="nav-section-label">Studio Tools</div>
+        <button class="nav-item" data-view="stream"><span class="vx-ico" data-icon="globe"></span> Network Stream</button>
+        <button class="nav-item" data-view="vault"><span class="vx-ico" data-icon="shield"></span> Privacy Vault <span class="nav-count mono" id="cnt-vault">0</span></button>
+        <button class="nav-item" data-view="transfer"><span class="vx-ico" data-icon="wifi"></span> Wi-Fi Transfer</button>
+        <button class="nav-item" data-view="settings"><span class="vx-ico" data-icon="settings"></span> Settings & Keys</button>
+
+        <div id="drives-section" class="hidden">
+          <div class="nav-section-label">PC & USB Volumes</div>
+          <div id="drives-list"></div>
+        </div>
+
+        <div id="installer-card" class="hidden">
+          <div class="inst-badge"><span class="vx-ico sm" data-icon="download"></span> WIN11 x64 SETUP INSTALLER</div>
+          <div class="inst-sub" id="exe-meta-text">Installs to Program Files, creates Desktop Shortcut & supports Delta Updates.</div>
+          <a id="exe-download-link" class="vx-btn primary sm" style="width:100%;text-decoration:none" download>
+            <span class="vx-ico sm" data-icon="download"></span> Download Setup .EXE
+          </a>
+        </div>
+      </aside>
+
+      <main id="main-stage"></main>
+    </div>
+
+    <!-- PERSISTENT NOW-PLAYING MUSIC / BG AUDIO FLOATING BAR -->
+    <div id="bg-audio-bar">
+      <div style="min-width:0;flex:1">
+        <div id="bg-audio-title" style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Now Playing</div>
+        <div id="bg-audio-time" class="mono" style="font-size:11px;color:var(--accent-1)">00:00 / 00:00</div>
+      </div>
+      <button class="vx-btn sm sq" id="bg-prev-btn" title="Previous"><span class="vx-ico sm" data-icon="prev"></span></button>
+      <button class="vx-btn sm sq primary" id="bg-play-btn" title="Play / Pause"><span class="vx-ico sm" data-icon="pause"></span></button>
+      <button class="vx-btn sm sq" id="bg-next-btn" title="Next"><span class="vx-ico sm" data-icon="next"></span></button>
+      <button class="vx-btn sm" id="bg-return-btn">Open</button>
+      <button class="vx-btn sm sq danger" id="bg-stop-btn" title="Stop"><span class="vx-ico sm" data-icon="close"></span></button>
+    </div>
+
+    <!-- DEDICATED PERSISTENT MUSIC AUDIO ELEMENT -->
+    <audio id="music-el" crossorigin="anonymous"></audio>
+
+    <!-- EXTRAORDINARY NATIVE-CLASS 3D SONIC MUSIC STAGE -->
+    <section id="music-stage" aria-label="Sonic Music Player">
+      <div class="music-topbar">
+        <button class="vx-btn sm" id="btn-music-back" title="Back to Library (Music Keeps Playing! • Backspace)"><span class="vx-ico sm" data-icon="back"></span> Library</button>
+        <div class="mono" style="font-size:11.5px;font-weight:700;letter-spacing:0.18em;color:var(--accent-1)">AETHERIS SONIC CORE • PERSISTENT AUDIO</div>
+        <div style="display:flex;align-items:center;gap:7px">
+          <button class="vx-btn sm active" id="btn-music-fade" title="Smooth Fade-In & Fade-Out">Fade: ON</button>
+          <button class="vx-btn sm" id="btn-music-eq" title="10-Band Audio EQ"><span class="vx-ico sm" data-icon="eq"></span> EQ</button>
+          <button class="vx-btn sm active" id="btn-music-queue-toggle" title="Toggle Side Music Queue"><span class="vx-ico sm" data-icon="list"></span> Queue</button>
+          <button class="win-btn" id="m-win-min" title="Minimize (Music Continues!)"><span class="vx-ico sm" data-icon="min"></span></button>
+          <button class="win-btn close" id="m-win-close" title="Close"><span class="vx-ico sm" data-icon="close"></span></button>
+        </div>
+      </div>
+
+      <div class="music-stage-body">
+        <div class="music-center-chamber">
+          <div class="sonic-orbit-wrap">
+            <canvas id="music-radial-canvas" width="440" height="440"></canvas>
+            <div class="sonic-disc-core" id="music-disc-core">
+              <div class="sonic-disc-hub"><span class="vx-ico lg" data-icon="music"></span></div>
+            </div>
+          </div>
+
+          <div class="music-track-info">
+            <h2 class="music-track-title" id="music-stage-title">No Track Selected</h2>
+            <div class="music-track-sub" id="music-stage-sub">Aetheris Sonic Core • Ready</div>
+          </div>
+
+          <div class="music-console-deck">
+            <div class="timeline-row">
+              <span class="time-readout mono" id="m-time-cur">00:00</span>
+              <div class="seekbar-wrap" id="m-seekbar">
+                <div class="seekbar-track">
+                  <div class="seekbar-fill" id="m-seek-fill" style="width:0%"></div>
+                  <div class="seekbar-thumb" id="m-seek-thumb" style="left:0%"></div>
+                </div>
+              </div>
+              <span class="time-readout mono" id="m-time-tot">00:00</span>
+            </div>
+
+            <div class="controls-deck">
+              <div class="deck-group">
+                <button class="vx-btn sm" id="m-btn-shuffle" title="Shuffle Queue">Shuffle</button>
+                <button class="vx-btn sm" id="m-btn-repeat" title="Repeat Mode">Repeat: All</button>
+              </div>
+              <div class="deck-group">
+                <button class="vx-btn sq" id="m-btn-prev" title="Previous Track"><span class="vx-ico" data-icon="prev"></span></button>
+                <button class="vx-btn primary play-core-orb" id="m-btn-play" title="Play / Pause with Smooth Fade"><span class="vx-ico lg" data-icon="play"></span></button>
+                <button class="vx-btn sq" id="m-btn-next" title="Next Track"><span class="vx-ico" data-icon="next"></span></button>
+              </div>
+              <div class="deck-group">
+                <span class="vx-ico sm" data-icon="volHigh" style="color:var(--accent-1)"></span>
+                <input class="vx-slider" type="range" id="m-vol-slider" min="0" max="200" value="100" style="width:94px" />
+                <span class="mono" id="m-vol-lbl" style="font-size:11.5px;min-width:36px">100%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Slide-Out Side Music Queue List -->
+        <aside id="music-queue-drawer">
+          <div class="drawer-header">
+            <strong class="display-font" style="font-size:13px;letter-spacing:0.08em;color:var(--accent-1)">MUSIC QUEUE</strong>
+            <span class="mono" id="music-queue-count" style="font-size:11px;color:var(--text-dim)">0 tracks</span>
+          </div>
+          <div class="queue-scroll-list" id="music-queue-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- CINEMA VIDEO PLAYER STAGE (100% FULL WINDOW — NO APP TITLEBAR!) -->
+    <section id="player-stage" aria-label="Cinema Player">
+      <div id="video-viewport">
+        <video id="video-el" playsinline crossorigin="anonymous"></video>
+
+        <!-- ULTRA-MINIMAL FLOATING PiP OVERLAY (STRICTLY 4 CONTROLS!) -->
+        <div id="pip-minimal-overlay">
+          <div class="pip-top-row">
+            <button class="pip-ctrl-btn sm-pip" id="pip-expand-btn" title="Expand to Full Player"><span class="vx-ico sm" data-icon="expand"></span></button>
+            <button class="pip-ctrl-btn sm-pip" id="pip-close-btn" title="Close PiP"><span class="vx-ico sm" data-icon="close"></span></button>
+          </div>
+          <div class="pip-controls-center">
+            <button class="pip-ctrl-btn play-orb-mini" id="pip-play-btn" title="Play / Pause"><span class="vx-ico lg" data-icon="pause"></span></button>
+            <button class="pip-ctrl-btn" id="pip-mute-btn" title="Mute / Unmute"><span class="vx-ico" data-icon="volHigh"></span></button>
+          </div>
+          <div class="pip-progress-rail"><div class="pip-progress-fill" id="pip-progress-fill"></div></div>
+        </div>
+
+        <!-- Gesture Interactive Surface -->
+        <div id="gesture-surface"></div>
+
+        <!-- Draggable & Scroll-Resizable Subtitle Layer -->
+        <div id="subtitle-layer">
+          <div id="subtitle-box" title="Drag vertically to reposition • Scroll wheel to scale"></div>
+        </div>
+
+        <!-- Ultra-Transparent Centered Click-and-Hold 1x -> 5x Speed Ladder -->
+        <div id="speed-dial-hud">
+          <span class="speed-dial-hint">▲ Scroll / Slide Up for Speed ▲</span>
+          <div class="speed-dial-ladder" id="speed-dial-ladder"></div>
+        </div>
+
+        <!-- Center Tap Play/Pause 3D Emblem -->
+        <div id="center-emblem"></div>
+
+        <!-- Horizontal Scrub Preview HUD -->
+        <div id="scrub-hud">
+          <div id="scrub-time" class="mono">00:00</div>
+          <div id="scrub-delta" class="mono">+00:00</div>
+        </div>
+
+        <!-- Left Vertical Brightness Gauge -->
+        <div id="gauge-brightness" class="vert-gauge">
+          <span class="vx-ico" style="color:var(--accent-1)" data-icon="sun"></span>
+          <div class="gauge-bar-well"><div id="gauge-brightness-fill" class="gauge-bar-fill" style="height:66%"></div></div>
+          <span id="gauge-brightness-val" class="gauge-val mono">100%</span>
+        </div>
+
+        <!-- Right Vertical Volume / 200% Boost Gauge -->
+        <div id="gauge-volume" class="vert-gauge">
+          <span id="gauge-vol-icon" class="vx-ico" style="color:var(--accent-1)" data-icon="volHigh"></span>
+          <div class="gauge-bar-well"><div id="gauge-volume-fill" class="gauge-bar-fill" style="height:50%"></div></div>
+          <span id="gauge-volume-val" class="gauge-val mono">100%</span>
+        </div>
+
+        <div id="flash-overlay"></div>
+
+        <!-- TOP HUD: [← Library]  ----  [CLEAR LEGIBLE MOVIE TITLE]  ----  [HW+ • Subs • EQ • Studio • PiP • Window] -->
+        <div id="hud-top" class="player-hud">
+          <button class="vx-btn sm" id="btn-player-back" title="Back to Library (Backspace)"><span class="vx-ico sm" data-icon="back"></span> Library</button>
+          <div id="player-media-title" title="Now Playing">No Media Loaded</div>
+          <div class="hud-pills">
+            <button class="decoder-pill" id="btn-decoder-cycle" title="Switch Decoder Engine (HW / HW+ / SW)">HW+</button>
+            <button class="vx-btn sm mono" id="btn-speed-quick" title="Playback Speed">1.0x</button>
+            <button class="vx-btn sm" id="btn-sub-drawer" title="Subtitle Studio & Embedded Tracks"><span class="vx-ico sm" data-icon="subs"></span> Subs</button>
+            <button class="vx-btn sm" id="btn-eq-drawer" title="10-Band Audio EQ"><span class="vx-ico sm" data-icon="eq"></span> EQ</button>
+            <button class="vx-btn sm" id="btn-video-drawer" title="Video Pro & Sleep Timer"><span class="vx-ico sm" data-icon="sliders"></span> Studio</button>
+            <button class="vx-btn sm" id="btn-bg-audio" title="Background Audio Mode"><span class="vx-ico sm" data-icon="headphones"></span></button>
+            <button class="vx-btn sm" id="btn-pip" title="Minimal Floating PiP"><span class="vx-ico sm" data-icon="pip"></span> PiP</button>
+            <button class="win-btn" id="p-win-min" title="Minimize"><span class="vx-ico sm" data-icon="min"></span></button>
+            <button class="win-btn close" id="p-win-close" title="Close"><span class="vx-ico sm" data-icon="close"></span></button>
+          </div>
+        </div>
+
+        <!-- BOTTOM SCULPTED FLOATING CONSOLE -->
+        <div id="hud-bottom" class="player-hud">
+          <div class="timeline-row">
+            <span class="time-readout mono" id="time-current">00:00</span>
+            <div class="seekbar-wrap" id="seekbar">
+              <div id="seek-hover-tip" class="mono">00:00</div>
+              <div class="seekbar-track">
+                <div class="seekbar-buffered" id="seek-buffered"></div>
+                <div class="seekbar-ab" id="seek-ab"></div>
+                <div class="seekbar-fill" id="seek-fill" style="width:0%"></div>
+                <div class="seekbar-thumb" id="seek-thumb" style="left:0%"></div>
+              </div>
+            </div>
+            <span class="time-readout mono" id="time-total">00:00</span>
+          </div>
+
+          <div class="controls-deck">
+            <div class="deck-group">
+              <button class="vx-btn sm" id="btn-kids-lock" title="Kids Lock"><span class="vx-ico sm" data-icon="lock"></span> Lock</button>
+              <button class="vx-btn sm" id="btn-ab-loop" title="A-B Repeat Loop"><span class="vx-ico sm" data-icon="loop"></span> <span id="ab-lbl">A-B</span></button>
+              <button class="vx-btn sm sq" id="btn-screenshot" title="Capture Frame PNG"><span class="vx-ico sm" data-icon="camera"></span></button>
+              <button class="vx-btn sm" id="btn-sub-prev" title="Previous Subtitle Cue">‹ Sub</button>
+              <button class="vx-btn sm" id="btn-sub-next" title="Next Subtitle Cue">Sub ›</button>
+            </div>
+
+            <div class="deck-group">
+              <button class="vx-btn sq" id="btn-prev-track" title="Previous Episode / Video"><span class="vx-ico" data-icon="prev"></span></button>
+              <button class="vx-btn sq" id="btn-rew-10" title="Rewind"><span class="vx-ico" data-icon="rew10"></span></button>
+              <button class="vx-btn primary play-core-orb" id="btn-play-pause" title="Play / Pause"><span class="vx-ico lg" data-icon="play"></span></button>
+              <button class="vx-btn sq" id="btn-fwd-10" title="Forward"><span class="vx-ico" data-icon="fwd10"></span></button>
+              <button class="vx-btn sq" id="btn-next-track" title="Next Episode / Video [N]"><span class="vx-ico" data-icon="next"></span></button>
+            </div>
+
+            <div class="deck-group">
+              <button class="vx-btn sm" id="btn-mute" title="Mute / Boost"><span class="vx-ico sm" id="hud-vol-ico" data-icon="volHigh"></span> <span class="mono" id="hud-vol-text">100%</span></button>
+              <button class="vx-btn sm" id="btn-aspect" title="Aspect Ratio"><span class="vx-ico sm" data-icon="aspect"></span> <span id="aspect-lbl">Fit</span></button>
+              <button class="vx-btn sm mono" id="btn-zoom-reset" title="Reset Zoom">100%</button>
+              <button class="vx-btn sm sq" id="btn-rotate" title="Rotate 90°"><span class="vx-ico sm" data-icon="rotate"></span></button>
+              <button class="vx-btn sm sq" id="btn-fullscreen" title="Fullscreen"><span class="vx-ico sm" data-icon="fullscreen"></span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- FLOATING SIDE PRO STUDIO DRAWER (Auto-Halts Video While Open!) -->
+        <aside id="player-drawer">
+          <div class="drawer-header">
+            <strong class="display-font" style="letter-spacing:0.08em;font-size:13.5px;color:var(--accent-1)">PRO STUDIO CONSOLE</strong>
+            <button class="vx-btn sm sq" id="btn-close-drawer"><span class="vx-ico sm" data-icon="close"></span></button>
+          </div>
+          <div class="drawer-tabs">
+            <button class="drawer-tab active" data-dtab="eq">Audio EQ</button>
+            <button class="drawer-tab" data-dtab="subs">Subtitles</button>
+            <button class="drawer-tab" data-dtab="video">Video Pro</button>
+            <button class="drawer-tab" data-dtab="gestures">Gestures</button>
+          </div>
+          <div class="drawer-body" id="drawer-body"></div>
+        </aside>
+
+        <!-- KIDS LOCK OVERLAY -->
+        <div id="kids-lock-layer">
+          <canvas id="kids-spark-canvas"></canvas>
+          <button class="vx-btn primary" id="unlock-standard-btn"><span class="vx-ico sm" data-icon="unlock"></span> Unlock Controls</button>
+          <div class="corner-unlock-node hidden" data-corner="1" style="top:18px;left:18px">1</div>
+          <div class="corner-unlock-node hidden" data-corner="2" style="top:18px;right:18px">2</div>
+          <div class="corner-unlock-node hidden" data-corner="3" style="bottom:18px;right:18px">3</div>
+          <div class="corner-unlock-node hidden" data-corner="4" style="bottom:18px;left:18px">4</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <input type="file" id="web-file-picker" multiple accept="video/*,audio/*,.mkv,.avi,.flv,.wmv,.mov,.mp4,.webm,.mp3,.flac,.wav,.aac,.m4a,.ogg,.opus" class="hidden" />
+  <input type="file" id="web-sub-picker" accept=".srt,.vtt,.ass,.ssa,.smi,.sub,.sbv,.mpl,.txt" class="hidden" />
+
+  <div id="modal-backdrop" class="modal-backdrop">
+    <div id="modal-box" class="modal-box hard-3d"></div>
+  </div>
+  <div id="toast-rack"></div>
+
+  <script src="icons.js"></script>
+  <script src="qr.js"></script>
+  <script src="subtitles.js"></script>
+  <script src="audio-engine.js"></script>
+  <script src="gestures.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('aetherisDesktop', {
+  isDesktop: true,
+  platform: process.platform,
+  arch: process.arch,
+
+  // App Version & Delta Auto-Updater
+  getAppVersion: () => ipcRenderer.invoke('app:version'),
+  checkForUpdates: (feedUrl) => ipcRenderer.invoke('updater:check', feedUrl),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdateNow: () => ipcRenderer.invoke('updater:install'),
+  onUpdateStatus: (cb) => ipcRenderer.on('updater:status', (_, payload) => cb(payload)),
+
+  // Window controls & Minimize/Restore lifecycle
+  minimize: () => ipcRenderer.invoke('win:minimize'),
+  maximize: () => ipcRenderer.invoke('win:maximize'),
+  close: () => ipcRenderer.invoke('win:close'),
+  setFullscreen: (flag) => ipcRenderer.invoke('win:fullscreen', flag),
+  isFullscreen: () => ipcRenderer.invoke('win:is-fullscreen'),
+  setAlwaysOnTop: (flag) => ipcRenderer.invoke('win:always-on-top', flag),
+  toggleMiniPiP: (enable) => ipcRenderer.invoke('win:mini-pip', enable),
+  onWindowState: (cb) => ipcRenderer.on('win:state', (_, data) => cb(data)),
+
+  // Startup / Open-with args
+  onOpenFile: (cb) => ipcRenderer.on('app:open-file', (_, filePath) => cb(filePath)),
+  getInitialFiles: () => ipcRenderer.invoke('app:initial-files'),
+
+  // Filesystem & Media Library
+  getSystemDrives: () => ipcRenderer.invoke('fs:drives'),
+  getDefaultFolders: () => ipcRenderer.invoke('fs:default-folders'),
+  pickFolder: () => ipcRenderer.invoke('dialog:pick-folder'),
+  pickMediaFiles: () => ipcRenderer.invoke('dialog:pick-media'),
+  pickSubtitleFile: () => ipcRenderer.invoke('dialog:pick-subtitle'),
+  pickCustomCodec: () => ipcRenderer.invoke('dialog:pick-codec'),
+  scanFolders: (folders) => ipcRenderer.invoke('fs:scan-folders', folders),
+  readTextFile: (filePath) => ipcRenderer.invoke('fs:read-text', filePath),
+  findCompanionSubtitles: (videoPath) => ipcRenderer.invoke('fs:find-subs', videoPath),
+  listEmbeddedSubtitles: (videoPath) => ipcRenderer.invoke('media:list-embedded-subs', videoPath),
+  extractEmbeddedSubtitle: (videoPath, track) => ipcRenderer.invoke('media:extract-embedded-sub', { videoPath, track }),
+  getStreamUrl: (filePath, mode) => ipcRenderer.invoke('media:stream-url', { filePath, mode }),
+  probeCodecStatus: (customPath) => ipcRenderer.invoke('media:probe-codec', customPath),
+  getDemoMediaList: () => ipcRenderer.invoke('media:demos'),
+
+  // File Management
+  revealInExplorer: (filePath) => ipcRenderer.invoke('fs:reveal', filePath),
+  renameFile: (oldPath, newName) => ipcRenderer.invoke('fs:rename', { oldPath, newName }),
+  trashFile: (filePath) => ipcRenderer.invoke('fs:trash', filePath),
+  getFileStats: (filePath) => ipcRenderer.invoke('fs:stats', filePath),
+  saveScreenshot: (dataUrl, baseName) => ipcRenderer.invoke('fs:save-screenshot', { dataUrl, baseName }),
+  getPathForFile: (file) => {
+    try { return webUtils && webUtils.getPathForFile ? webUtils.getPathForFile(file) : file.path || ''; }
+    catch { return file.path || ''; }
+  },
+
+  // Persistent State
+  loadState: () => ipcRenderer.invoke('state:load'),
+  saveState: (state) => ipcRenderer.invoke('state:save', state),
+
+  // LAN File Transfer Server
+  startLanShare: (targetFolder) => ipcRenderer.invoke('lan:start', targetFolder),
+  stopLanShare: () => ipcRenderer.invoke('lan:stop'),
+  getLanStatus: () => ipcRenderer.invoke('lan:status')
+});
