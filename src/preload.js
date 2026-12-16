@@ -43,12 +43,20 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
   probeCodecStatus: (customPath) => ipcRenderer.invoke('media:probe-codec', customPath),
   getDemoMediaList: () => ipcRenderer.invoke('media:demos'),
 
-  // File Management
+  // File Management, Copy/Cut, Vault (.avxv) & Recordings
   revealInExplorer: (filePath) => ipcRenderer.invoke('fs:reveal', filePath),
   renameFile: (oldPath, newName) => ipcRenderer.invoke('fs:rename', { oldPath, newName }),
   trashFile: (filePath) => ipcRenderer.invoke('fs:trash', filePath),
+  copyFiles: (filePaths, destFolder) => ipcRenderer.invoke('fs:copy-files', { filePaths, destFolder }),
+  moveFiles: (filePaths, destFolder) => ipcRenderer.invoke('fs:move-files', { filePaths, destFolder }),
+  getParentalFolders: () => ipcRenderer.invoke('fs:parental-folders'),
   getFileStats: (filePath) => ipcRenderer.invoke('fs:stats', filePath),
   saveScreenshot: (dataUrl, baseName) => ipcRenderer.invoke('fs:save-screenshot', { dataUrl, baseName }),
+  saveRecording: (arrayBuffer, baseName) => ipcRenderer.invoke('fs:save-recording', { buffer: Buffer.from(arrayBuffer), baseName }),
+  getRecordings: () => ipcRenderer.invoke('fs:get-recordings'),
+  vaultCloakFile: (filePath) => ipcRenderer.invoke('vault:cloak', filePath),
+  vaultRestoreFile: (cloakedPath, originalName) => ipcRenderer.invoke('vault:restore', { cloakedPath, originalName }),
+  hashSecret: (text) => ipcRenderer.invoke('vault:hash', text),
   getPathForFile: (file) => {
     try { return webUtils && webUtils.getPathForFile ? webUtils.getPathForFile(file) : file.path || ''; }
     catch { return file.path || ''; }
