@@ -25,6 +25,25 @@ const ebRes = spawnSync('npx', ['electron-builder', '--win', 'dir', '--x64', '--
 });
 if (ebRes.status !== 0) process.exit(ebRes.status || 1);
 
+// The `dir` target does not trigger electron-builder's NSIS updater metadata hook.
+// The custom NSIS script below packages this directory as-is, so create the
+// runtime metadata electron-updater reads from resources/app-update.yml.
+const genericPublish = (PKG.build.publish || []).find((entry) => entry.provider === 'generic' && entry.url);
+if (!genericPublish) {
+  console.error('ERROR: configure a generic publish URL in package.json before building updates.');
+  process.exit(1);
+}
+const resourcesDir = path.join(UNPACKED, 'resources');
+const updaterConfigPath = path.join(resourcesDir, 'app-update.yml');
+fs.mkdirSync(resourcesDir, { recursive: true });
+fs.writeFileSync(updaterConfigPath, [
+  'provider: generic',
+  `url: ${JSON.stringify(genericPublish.url)}`,
+  `updaterCacheDirName: ${JSON.stringify(`${PKG.name}-updater`)}`,
+  ''
+].join('\n'), 'utf8');
+console.log(`Wrote electron-updater configuration: ${updaterConfigPath}`);
+
 // 2. Locate Linux-native makensis in electron-builder cache
 const nsisRoot = path.join(os.homedir(), '.cache', 'electron-builder', 'nsis', 'nsis-3.0.4.1');
 const makensis = path.join(nsisRoot, 'linux', 'makensis');

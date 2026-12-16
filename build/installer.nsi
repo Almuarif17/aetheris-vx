@@ -3,7 +3,7 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "Aetheris VX"
-!define APP_VERSION "2.1.0"
+!define APP_VERSION "2.1.1"
 !define APP_PUBLISHER "Aetheris Labs"
 !define APP_EXE "Aetheris VX.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherisVX"
