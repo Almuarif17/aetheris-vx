@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
   extractEmbeddedSubtitle: (videoPath, track) => ipcRenderer.invoke('media:extract-embedded-sub', { videoPath, track }),
   getStreamUrl: (filePath, mode) => ipcRenderer.invoke('media:stream-url', { filePath, mode }),
   probeCodecStatus: (customPath) => ipcRenderer.invoke('media:probe-codec', customPath),
+  relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
   getDemoMediaList: () => ipcRenderer.invoke('media:demos'),
 
   // File Management, Copy/Cut, Vault (.avxv) & Recordings

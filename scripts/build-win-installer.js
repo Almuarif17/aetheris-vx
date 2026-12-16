@@ -25,7 +25,19 @@ const ebRes = spawnSync('npx', ['electron-builder', '--win', 'dir', '--x64', '--
 });
 if (ebRes.status !== 0) process.exit(ebRes.status || 1);
 
-// 1b. Guarantee resources/app-update.yml exists inside unpacked payload for electron-updater!
+// 1b. Strip unused Chromium locale .pak files (keep en-US.pak only — saves ~15-20 MB unpacked!)
+const localesDir = path.join(UNPACKED, 'locales');
+if (fs.existsSync(localesDir)) {
+  let removedCount = 0;
+  for (const f of fs.readdirSync(localesDir)) {
+    if (f !== 'en-US.pak') {
+      try { fs.unlinkSync(path.join(localesDir, f)); removedCount++; } catch {}
+    }
+  }
+  console.log(`Stripped ${removedCount} unused Electron locale files (kept en-US.pak)`);
+}
+
+// 1c. Guarantee resources/app-update.yml exists inside unpacked payload for electron-updater!
 const resourcesDir = path.join(UNPACKED, 'resources');
 fs.mkdirSync(resourcesDir, { recursive: true });
 const publishUrl = (PKG.build && PKG.build.publish && PKG.build.publish[0] && PKG.build.publish[0].url)

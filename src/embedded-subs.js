@@ -5,7 +5,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 
 function formatSrtTime(sec) {
   const ms = Math.max(0, Math.round(sec * 1000));
@@ -231,21 +233,21 @@ function resolveFfprobe(ffmpegBin) {
   return fs.existsSync(candidate) ? candidate : null;
 }
 
-function listEmbeddedSubtitles(filePath, ffmpegBin) {
+async function listEmbeddedSubtitles(filePath, ffmpegBin) {
   if (!filePath || !fs.existsSync(filePath)) return [];
 
-  // 1) Try FFprobe first (handles MKV, MP4, MOV, WebM, TS, AVI, etc.)
+  // 1) Try async FFprobe first (ZERO Main-Process event loop blocking!)
   const ffprobeBin = resolveFfprobe(ffmpegBin);
   if (ffprobeBin) {
     try {
-      const out = execFileSync(ffprobeBin, [
+      const { stdout } = await execFileAsync(ffprobeBin, [
         '-v', 'error',
         '-select_streams', 's',
         '-show_entries', 'stream=index,codec_name:stream_tags=language,title',
         '-of', 'json',
         filePath
       ], { encoding: 'utf8', timeout: 5000 });
-      const parsed = JSON.parse(out || '{}');
+      const parsed = JSON.parse(stdout || '{}');
       const streams = parsed.streams || [];
       if (streams.length) {
         return streams.map((st, idx) => {
@@ -278,22 +280,21 @@ function listEmbeddedSubtitles(filePath, ffmpegBin) {
   return [];
 }
 
-function extractEmbeddedSubtitle(filePath, track, ffmpegBin) {
+async function extractEmbeddedSubtitle(filePath, track, ffmpegBin) {
   if (!filePath || !fs.existsSync(filePath) || !track) return null;
 
   if (track.engine === 'ffmpeg' && ffmpegBin) {
     try {
-      // Extract as ASS if codec is ASS/SSA (preserves full styling!), else SRT
       const isAss = ['ass', 'ssa'].includes((track.codec || '').toLowerCase());
       const fmt = isAss ? 'ass' : 'srt';
-      const content = execFileSync(ffmpegBin, [
+      const { stdout } = await execFileAsync(ffmpegBin, [
         '-hide_banner', '-loglevel', 'error',
         '-i', filePath,
         '-map', `0:${track.streamIndex}`,
         '-f', fmt,
         'pipe:1'
       ], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, timeout: 15000 });
-      return { content, ext: fmt };
+      return { content: stdout, ext: fmt };
     } catch {}
   }
 

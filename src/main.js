@@ -62,12 +62,27 @@ try {
   autoUpdater = null;
 }
 
-// Hardware GPU, HEVC, DirectComposition & Windows SMTC performance flags
-app.commandLine.appendSwitch('enable-gpu-rasterization');
-app.commandLine.appendSwitch('enable-zero-copy');
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,VaapiVideoDecoder,DirectCompositionUseNV12DecodeSwapChain,HardwareMediaKeyHandling,MediaSessionService');
+// Early boot GPU Backend Selector (Fixes Windows 11 24H2/25H2 ANGLE D3D11 multi-second video hangs!)
+function readBootPrefsSync() {
+  try {
+    const p = path.join(app.getPath('userData'), 'aetheris-vx-state.json');
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8')) || {};
+  } catch {}
+  return {};
+}
+const bootPrefs = readBootPrefsSync();
+const gpuMode = bootPrefs.gpuBackend || 'auto'; // auto | gl | d3d11on12 | software
+
+if (gpuMode === 'software') {
+  app.disableHardwareAcceleration();
+} else {
+  if (gpuMode === 'gl') app.commandLine.appendSwitch('use-angle', 'gl');
+  else if (gpuMode === 'd3d11on12') app.commandLine.appendSwitch('use-angle', 'd3d11on12');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,VaapiVideoDecoder,HardwareMediaKeyHandling,MediaSessionService');
+}
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // Broad Video & Audio Format Support (40+ extensions!)
@@ -146,30 +161,31 @@ function resolveFfmpegBinary(overridePath) {
   return null;
 }
 
-function registerMediaToken(filePath) {
+function registerMediaToken(filePath, knownSize = -1) {
   const abs = path.resolve(filePath);
   const token = crypto.createHash('sha256').update(mediaTokenSecret + abs).digest('hex').slice(0, 24);
-  mediaTokenMap.set(token, abs);
+  mediaTokenMap.set(token, { path: abs, size: knownSize, ext: path.extname(abs).toLowerCase() });
   return token;
 }
 
 function startLocalMediaServer() {
   return new Promise((resolve) => {
-    mediaServer = http.createServer((req, res) => {
+    mediaServer = http.createServer(async (req, res) => {
       try {
+        if (req.socket) req.socket.setNoDelay(true);
         const parsed = new URL(req.url, 'http://127.0.0.1');
         const token = parsed.searchParams.get('t');
         const mode = parsed.searchParams.get('mode') || 'HW';
         const seekSec = parseFloat(parsed.searchParams.get('start') || '0') || 0;
-        const filePath = mediaTokenMap.get(token);
+        const entry = mediaTokenMap.get(token);
 
-        if (!filePath || !fs.existsSync(filePath)) { res.writeHead(404); res.end('Not found'); return; }
+        if (!entry || !entry.path) { res.writeHead(404); res.end('Not found'); return; }
+        const filePath = entry.path;
 
         if (mode === 'TRANSCODE') {
           const ff = resolveFfmpegBinary();
           if (!ff) { res.writeHead(503); res.end('FFmpeg not configured'); return; }
-          const ext = path.extname(filePath).toLowerCase();
-          const isAudioOnly = AUDIO_EXTS.has(ext);
+          const isAudioOnly = AUDIO_EXTS.has(entry.ext);
           const args = ['-hide_banner', '-loglevel', 'error'];
           if (seekSec > 0) args.push('-ss', String(seekSec));
           if (isAudioOnly) {
@@ -191,9 +207,15 @@ function startLocalMediaServer() {
           return;
         }
 
-        const stat = fs.statSync(filePath);
-        const total = stat.size;
-        const ext = path.extname(filePath).toLowerCase();
+        // Cached async stat — ZERO blocking sync I/O on every Range seek!
+        let total = entry.size;
+        if (total < 0) {
+          try {
+            const st = await fs.promises.stat(filePath);
+            total = entry.size = st.size;
+          } catch { res.writeHead(404); res.end('Not found'); return; }
+        }
+        const ext = entry.ext;
         const isAvxv = ext === '.avxv';
         const hintExt = parsed.searchParams.get('ext') ? ('.' + parsed.searchParams.get('ext').toLowerCase()) : '.mp4';
         const mime = isAvxv ? (MIME_MAP[hintExt] || 'video/mp4') : (MIME_MAP[ext] || 'application/octet-stream');
@@ -293,7 +315,7 @@ function setupUpdaterEvents() {
 }
 
 function createWindow() {
-  mainWindow = new BrowserWindow({
+  const winOpts = {
     width: 1400, height: 880, minWidth: 320, minHeight: 180,
     title: 'Aetheris VX',
     frame: false,
@@ -306,7 +328,11 @@ function createWindow() {
     backgroundColor: '#04070f',
     icon: path.join(__dirname, '..', 'assets', 'icon-256.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
-  });
+  };
+  if (process.platform === 'win32' && bootPrefs.win11Mica) {
+    winOpts.backgroundMaterial = 'mica';
+  }
+  mainWindow = new BrowserWindow(winOpts);
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -466,16 +492,50 @@ ipcMain.handle('dialog:pick-codec', async () => {
   return customFfmpegPath;
 });
 
-ipcMain.handle('fs:scan-folders', (_, folders) => {
+async function scanDirectoryAsync(dirPath, maxDepth = 4, depth = 0, results = []) {
+  if (depth > maxDepth) return results;
+  let entries = [];
+  try { entries = await fs.promises.readdir(dirPath, { withFileTypes: true }); } catch { return results; }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === '$RECYCLE.BIN' || entry.name === 'System Volume Information') continue;
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      await scanDirectoryAsync(full, maxDepth, depth + 1, results);
+    } else if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      const isVideo = VIDEO_EXTS.has(ext), isAudio = AUDIO_EXTS.has(ext);
+      if (isVideo || isAudio) {
+        try {
+          const st = await fs.promises.stat(full);
+          const token = registerMediaToken(full, st.size);
+          results.push({
+            id: crypto.createHash('md5').update(full).digest('hex'),
+            name: entry.name, title: entry.name.replace(/\.[^.]+$/, ''),
+            path: full, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${token}&mode=HW`,
+            folder: path.dirname(full), folderName: path.basename(path.dirname(full)) || path.dirname(full),
+            ext: ext.replace('.', '').toUpperCase(), kind: isVideo ? 'video' : 'audio',
+            size: st.size, mtime: st.mtimeMs
+          });
+        } catch {}
+      }
+    }
+  }
+  return results;
+}
+
+ipcMain.handle('fs:scan-folders', async (_, folders) => {
   const seen = new Set(), items = [];
   for (const folder of folders || []) {
-    for (const item of scanDirectoryRecursive(folder, 4)) {
+    for (const item of await scanDirectoryAsync(folder, 4)) {
       if (!seen.has(item.path)) { seen.add(item.path); items.push(item); }
     }
   }
   return items;
 });
-ipcMain.handle('fs:read-text', (_, filePath) => (filePath && fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null));
+ipcMain.handle('fs:read-text', async (_, filePath) => {
+  if (!filePath) return null;
+  try { return await fs.promises.readFile(filePath, 'utf8'); } catch { return null; }
+});
 ipcMain.handle('fs:find-subs', (_, videoPath) => {
   if (!videoPath || !fs.existsSync(videoPath)) return [];
   const dir = path.dirname(videoPath), base = path.basename(videoPath, path.extname(videoPath)).toLowerCase(), subs = [];
@@ -488,11 +548,11 @@ ipcMain.handle('fs:find-subs', (_, videoPath) => {
   return subs;
 });
 
-// Embedded Subtitles IPC (FFmpeg/FFprobe + Pure-Node MP4 zero-dependency extractor!)
-ipcMain.handle('media:list-embedded-subs', (_, videoPath) => {
+// Non-blocking Async Embedded Subtitles IPC (ZERO Main-Process freezing!)
+ipcMain.handle('media:list-embedded-subs', async (_, videoPath) => {
   return embeddedSubs.listEmbeddedSubtitles(videoPath, resolveFfmpegBinary());
 });
-ipcMain.handle('media:extract-embedded-sub', (_, { videoPath, track }) => {
+ipcMain.handle('media:extract-embedded-sub', async (_, { videoPath, track }) => {
   return embeddedSubs.extractEmbeddedSubtitle(videoPath, track, resolveFfmpegBinary());
 });
 
@@ -505,6 +565,11 @@ ipcMain.handle('media:probe-codec', (_, customPath) => {
   if (customPath) customFfmpegPath = customPath;
   const bin = resolveFfmpegBinary(customPath);
   return { available: Boolean(bin), path: bin || '' };
+});
+
+ipcMain.handle('app:relaunch', () => {
+  app.relaunch();
+  app.exit(0);
 });
 
 ipcMain.handle('media:demos', () => {
@@ -654,12 +719,12 @@ ipcMain.handle('vault:hash', (_, text) => {
   return crypto.createHash('sha256').update('AetherisVX::Salt::2026::' + String(text || '').trim()).digest('hex');
 });
 
-ipcMain.handle('state:load', () => {
-  try { const p = getStateFilePath(); if (fs.existsSync(p)) { const d = JSON.parse(fs.readFileSync(p, 'utf8')); if (d.customCodecPath) customFfmpegPath = d.customCodecPath; return d; } } catch {}
+ipcMain.handle('state:load', async () => {
+  try { const p = getStateFilePath(); const raw = await fs.promises.readFile(p, 'utf8'); const d = JSON.parse(raw); if (d.customCodecPath) customFfmpegPath = d.customCodecPath; return d; } catch {}
   return {};
 });
-ipcMain.handle('state:save', (_, state) => {
-  try { if (state && state.customCodecPath) customFfmpegPath = state.customCodecPath; fs.writeFileSync(getStateFilePath(), JSON.stringify(state, null, 2), 'utf8'); return true; } catch { return false; }
+ipcMain.handle('state:save', async (_, state) => {
+  try { if (state && state.customCodecPath) customFfmpegPath = state.customCodecPath; await fs.promises.writeFile(getStateFilePath(), JSON.stringify(state), 'utf8'); return true; } catch { return false; }
 });
 
 // ---- LAN Wi-Fi Transfer ----
