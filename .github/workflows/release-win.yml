@@ -1,0 +1,42 @@
+name: Build & Publish Windows 11 x64 Release (Auto Delta Update)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install NSIS compiler
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
+      - name: Build Windows 11 x64 Setup Installer + Delta Blockmap + latest.yml
+        run: npm run build:win
+
+      - name: Publish GitHub Release with Installer, Blockmap & latest.yml
+        uses: softprops/action-gh-release@v3
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Aetheris-VX-Setup-*-Win11-x64.exe
+            dist/Aetheris-VX-Setup-*-Win11-x64.exe.blockmap
+            dist/latest.yml

@@ -16,11 +16,12 @@ try {
   autoUpdater = null;
 }
 
-// Hardware GPU, HEVC & Windows System Media Transport Controls (SMTC) flags
+// Hardware GPU, HEVC, DirectComposition & Windows SMTC performance flags
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,VaapiVideoDecoder,HardwareMediaKeyHandling,MediaSessionService');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,VaapiVideoDecoder,DirectCompositionUseNV12DecodeSwapChain,HardwareMediaKeyHandling,MediaSessionService');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // Broad Video & Audio Format Support (40+ extensions!)
@@ -153,19 +154,28 @@ function startLocalMediaServer() {
         if (range) {
           const match = /bytes=(\d*)-(\d*)/.exec(range);
           const start = match && match[1] ? parseInt(match[1], 10) : 0;
-          const end = match && match[2] ? Math.min(parseInt(match[2], 10), total - 1) : Math.min(start + 4 * 1024 * 1024 - 1, total - 1);
+          const end = match && match[2] ? Math.min(parseInt(match[2], 10), total - 1) : Math.min(start + 8 * 1024 * 1024 - 1, total - 1);
           if (start >= total || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${total}` }); res.end(); return; }
           res.writeHead(206, {
             'Content-Range': `bytes ${start}-${end}/${total}`,
             'Accept-Ranges': 'bytes',
             'Content-Length': end - start + 1,
             'Content-Type': mime,
+            'Cache-Control': 'no-cache',
             'Access-Control-Allow-Origin': '*'
           });
-          fs.createReadStream(filePath, { start, end }).pipe(res);
+          const stream = fs.createReadStream(filePath, { start, end, highWaterMark: 512 * 1024 });
+          req.on('close', () => stream.destroy());
+          res.on('close', () => stream.destroy());
+          stream.on('error', () => { try { res.end(); } catch {} });
+          stream.pipe(res);
         } else {
           res.writeHead(200, { 'Content-Length': total, 'Accept-Ranges': 'bytes', 'Content-Type': mime, 'Access-Control-Allow-Origin': '*' });
-          fs.createReadStream(filePath).pipe(res);
+          const stream = fs.createReadStream(filePath, { highWaterMark: 512 * 1024 });
+          req.on('close', () => stream.destroy());
+          res.on('close', () => stream.destroy());
+          stream.on('error', () => { try { res.end(); } catch {} });
+          stream.pipe(res);
         }
       } catch (err) { res.writeHead(500); res.end(String(err.message || err)); }
     });
@@ -235,7 +245,15 @@ function setupUpdaterEvents() {
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400, height: 880, minWidth: 320, minHeight: 180,
-    frame: false, titleBarStyle: 'hidden', backgroundColor: '#04070f',
+    title: 'Aetheris VX',
+    frame: false,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#070b15',
+      symbolColor: '#7b90ad',
+      height: 30
+    },
+    backgroundColor: '#04070f',
     icon: path.join(__dirname, '..', 'assets', 'icon-256.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
@@ -291,12 +309,17 @@ app.on('window-all-closed', () => {
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('updater:check', async (_, feedUrl) => {
   if (!autoUpdater) return { ok: false, message: 'Updater unavailable' };
-  const cleanUrl = String(feedUrl || '').trim();
+  const cleanUrl = String(feedUrl || 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/').trim();
   if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
     return { ok: false, message: 'Enter a valid HTTPS GitHub Releases or update server URL first.' };
   }
   try {
-    autoUpdater.setFeedURL({ provider: 'generic', url: cleanUrl });
+    // Write a dynamic writable app-update.yml in userData so ENOENT can NEVER happen
+    const cfgPath = path.join(app.getPath('userData'), 'app-update.yml');
+    const normalizedUrl = cleanUrl.endsWith('/') ? cleanUrl : (cleanUrl + '/');
+    fs.writeFileSync(cfgPath, `provider: generic\nurl: ${normalizedUrl}\nupdaterCacheDirName: aetheris-vx-updater\n`, 'utf8');
+    autoUpdater.updateConfigPath = cfgPath;
+    autoUpdater.setFeedURL({ provider: 'generic', url: normalizedUrl });
     await autoUpdater.checkForUpdates();
     return { ok: true };
   } catch (err) {
@@ -309,6 +332,13 @@ ipcMain.handle('updater:download', async () => { if (!autoUpdater) return false;
 ipcMain.handle('updater:install', () => { if (autoUpdater) autoUpdater.quitAndInstall(false, true); });
 
 // ---- WINDOW IPC ----
+ipcMain.handle('win:set-titlebar-theme', (_, { color, symbolColor, title }) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (title) mainWindow.setTitle(String(title));
+  if (process.platform === 'win32' && mainWindow.setTitleBarOverlay && color && symbolColor) {
+    try { mainWindow.setTitleBarOverlay({ color, symbolColor, height: 30 }); } catch {}
+  }
+});
 ipcMain.handle('win:minimize', () => mainWindow && mainWindow.minimize());
 ipcMain.handle('win:maximize', () => { if (!mainWindow) return; mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); });
 ipcMain.handle('win:close', () => mainWindow && mainWindow.close());

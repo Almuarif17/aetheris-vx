@@ -3,7 +3,7 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "Aetheris VX"
-!define APP_VERSION "2.1.1"
+!define APP_VERSION "2.2.0"
 !define APP_PUBLISHER "Aetheris Labs"
 !define APP_EXE "Aetheris VX.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherisVX"
@@ -41,10 +41,11 @@ Section "Install ${APP_NAME}" SecMain
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
-  ; Close any running instance cleanly during over-the-top update
-  nsExec::ExecToStack 'taskkill /F /IM "${APP_EXE}"'
+  ; Close any running instance & Electron child processes cleanly and wait for Windows to release file locks
+  nsExec::ExecToStack 'taskkill /F /T /IM "${APP_EXE}"'
   Pop $0
   Pop $1
+  Sleep 1500
 
   ; Copy packaged x64 application payload & icon
   File /r "${UNPACKED_DIR}\*.*"

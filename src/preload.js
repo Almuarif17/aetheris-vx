@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
   installUpdateNow: () => ipcRenderer.invoke('updater:install'),
   onUpdateStatus: (cb) => ipcRenderer.on('updater:status', (_, payload) => cb(payload)),
 
-  // Window controls & Minimize/Restore lifecycle
+  // Window controls & Native Windows 11 Titlebar Overlay Sync
+  setTitleBarTheme: (opts) => ipcRenderer.invoke('win:set-titlebar-theme', opts),
   minimize: () => ipcRenderer.invoke('win:minimize'),
   maximize: () => ipcRenderer.invoke('win:maximize'),
   close: () => ipcRenderer.invoke('win:close'),
