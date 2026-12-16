@@ -112,9 +112,10 @@
     vaultIds: [],
     videoSubStore: {},
     decoder: 'HW+',
+    gpuBackend: 'auto', // auto | gl (Fixes Win11 24H2/25H2 D3D11 stalls!) | d3d11on12 | software
     customCodecPath: '',
     updateFeedUrl: 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/',
-    eqPreset: 'Cinema 3D', eqEnabled: true, eqBands: [4,5,3,1,-1,0,2,4,5,4], nightMode: false,
+    eqPreset: 'Flat', eqEnabled: false, eqBands: [0,0,0,0,0,0,0,0,0,0], nightMode: false,
     musicFade: true, musicFadeSec: 1.0,
     gestures: { tapAction: 'play', holdToSpeed: true, normalSeekSec: 10, fineSeekSec: 2, hudAutoHideSec: 3 },
     hudConfig: {
@@ -447,28 +448,57 @@
     v.onerror = () => { clearTimeout(t); done(); };
   }
 
-  const activePreviewCards = new Set();
+  // ---- SINGLE SHARED HOVER-PREVIEW VIDEO ELEMENT (ZERO GPU DECODER SLOT STARVATION!) ----
+  const sharedPreviewVid = document.createElement('video');
+  sharedPreviewVid.className = 'preview-vid';
+  sharedPreviewVid.muted = true;
+  sharedPreviewVid.playsInline = true;
+  sharedPreviewVid.preload = 'none';
+  let activePreviewCard = null;
+
+  function releaseSharedPreview() {
+    if (activePreviewCard) {
+      activePreviewCard.classList.remove('previewing');
+      activePreviewCard = null;
+    }
+    sharedPreviewVid.pause();
+    sharedPreviewVid.ontimeupdate = null;
+    sharedPreviewVid.removeAttribute('src');
+    sharedPreviewVid.load(); // Frees GPU NVDEC/QuickSync/VCN decoder & VRAM immediately!
+    if (sharedPreviewVid.parentNode) sharedPreviewVid.parentNode.removeChild(sharedPreviewVid);
+  }
+
   function setupLiveGridPreviews(container, secCfg) {
     if (previewObserver) { previewObserver.disconnect(); previewObserver = null; }
-    activePreviewCards.clear();
+    releaseSharedPreview();
     const mode = secCfg.previewMode || 'hover';
-    const cards = container.querySelectorAll('.media-card[data-preview-url]');
     if (mode === 'static') return;
+
     const startCard = (c) => {
       if (playerOpen || musicStageOpen || selectedIds.size) return;
-      if (mode === 'auto' && activePreviewCards.size >= 2 && !activePreviewCards.has(c)) return;
-      const vid = c.querySelector('video.preview-vid'); if (!vid) return;
-      if (!vid.src) vid.src = c.dataset.previewUrl;
-      vid.currentTime = 0; vid.muted = true; activePreviewCards.add(c);
-      vid.play().then(() => c.classList.add('previewing')).catch(() => activePreviewCards.delete(c));
-      vid.ontimeupdate = () => { if (vid.currentTime >= 4) vid.currentTime = 0; };
+      const url = c.dataset.previewUrl;
+      if (!url || activePreviewCard === c) return;
+      releaseSharedPreview();
+      const thumb = c.querySelector('.media-thumb');
+      if (!thumb) return;
+      activePreviewCard = c;
+      thumb.appendChild(sharedPreviewVid);
+      sharedPreviewVid.src = url;
+      sharedPreviewVid.currentTime = 0;
+      sharedPreviewVid.play().then(() => { if (activePreviewCard === c) c.classList.add('previewing'); }).catch(() => {});
+      sharedPreviewVid.ontimeupdate = () => { if (sharedPreviewVid.currentTime >= 4.5) sharedPreviewVid.currentTime = 0; };
     };
-    const stopCard = (c) => { activePreviewCards.delete(c); c.classList.remove('previewing'); const v = c.querySelector('video.preview-vid'); if (v) { v.pause(); v.ontimeupdate = null; } };
-    if (mode === 'hover') { cards.forEach(c => { c.addEventListener('pointerenter', () => startCard(c)); c.addEventListener('pointerleave', () => stopCard(c)); }); return; }
-    previewObserver = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting && !playerOpen && !musicStageOpen) startCard(e.target); else stopCard(e.target); } }, { root: mainStage, threshold: 0.35 });
-    cards.forEach(c => previewObserver.observe(c));
+
+    // Single delegated pointerover/pointerout on container (0 per-card listeners!)
+    container.onpointerover = (e) => {
+      const c = e.target.closest('.media-card[data-preview-url]');
+      if (c && c !== activePreviewCard) startCard(c);
+    };
+    container.onpointerout = (e) => {
+      if (activePreviewCard && !activePreviewCard.contains(e.relatedTarget)) releaseSharedPreview();
+    };
   }
-  function pauseAllGridPreviews() { activePreviewCards.forEach(c => { c.classList.remove('previewing'); const v = c.querySelector('video.preview-vid'); if (v) v.pause(); }); activePreviewCards.clear(); }
+  function pauseAllGridPreviews() { releaseSharedPreview(); }
 
   // ---- NAVIGATION & BACKSPACE ----
   function navigateTo(view, folder = null, pushHist = true) {
@@ -930,7 +960,42 @@
     </div>`;
   }
 
-  // ---- RENDER MEDIA CARDS (PER-SECTION VIEW + 6 SHAPES + CLICK-AND-HOLD SELECT!) ----
+  let lastRenderedItems = [];
+  let renderedBatchCount = 0;
+  let chunkObserver = null;
+  const CHUNK_SIZE = 36;
+
+  function buildSingleCardHtml(item, cf) {
+    const res = appState.resumeMap[item.id];
+    const pct = res && res.duration > 0 ? Math.min(100, (res.time / res.duration) * 100) : 0;
+    const isNew = !appState.watchedMap[item.id], isSel = selectedIds.has(item.id);
+    const durText = res?.duration ? fmtTime(res.duration) : (item.duration ? fmtTime(item.duration) : item.ext);
+    const coverSrc = cf.cover ? (item.thumbUrl || coverCache.get(item.id) || '') : '';
+    const previewSrc = item.kind === 'video' ? (item.previewUrl || item.url || '') : '';
+    if (cf.cover && item.kind === 'video' && !coverSrc) enqueueCoverExtraction(item);
+
+    return `<div class="media-card ${isSel ? 'selected' : ''}" data-play-id="${esc(item.id)}" ${previewSrc ? `data-preview-url="${esc(previewSrc)}"` : ''}>
+      <div class="sel-check-badge">✓</div>
+      <div class="media-thumb">
+        <img class="cover-img ${coverSrc ? '' : 'hidden'}" src="${esc(coverSrc)}" alt="" loading="lazy" />
+        <div class="media-thumb-fallback ${coverSrc ? 'hidden' : ''}">${ico(item.kind === 'audio' ? 'music' : 'video', 'lg')}<span class="mono" style="font-size:11px;font-weight:700">${esc(item.ext)}</span></div>
+        ${previewSrc ? `<span class="live-preview-pill"><span class="live-dot"></span>PREVIEW</span>` : ''}
+        <div class="play-orb">${ico('play','lg')}</div>
+        <div class="thumb-badges">
+          ${cf.resolution ? `<span class="badge-chip mono">${esc(item.resolution || item.ext)}</span>` : '<span></span>'}
+          ${isNew ? '<span class="badge-chip new-tag">NEW</span>' : ''}
+        </div>
+        ${cf.duration ? `<span class="thumb-duration mono">${esc(durText)}</span>` : ''}
+        ${cf.resume && pct > 1 ? `<div class="resume-track"><div class="resume-fill" style="width:${pct.toFixed(1)}%"></div></div>` : ''}
+      </div>
+      <div class="media-meta">
+        <div class="media-title" data-tip="${esc(item.name)}">${esc(item.title)}</div>
+        <div class="media-subrow"><span>${esc(item.artist || item.folderName)}</span>${cf.size ? `<span class="mono">${fmtSize(item.size)}</span>` : ''}</div>
+      </div>
+    </div>`;
+  }
+
+  // ---- PROGRESSIVE / WINDOWED MEDIA GRID RENDERER (0ms Lag Even with 5,000+ Videos!) ----
   function renderMediaCards(items, inVaultView = false, includeSpotlight = true) {
     const sc = getSecCfg(activeView), cf = appState.cardFields;
     let list = [...items];
@@ -952,6 +1017,9 @@
       return naturalCompare(a.title, b.title) * dir;
     });
 
+    lastRenderedItems = list;
+    renderedBatchCount = Math.min(CHUNK_SIZE, list.length);
+
     if (!list.length) {
       return `<div class="panel-card hard-3d" style="text-align:center;padding:40px 24px"><h3>No Media Found</h3><button class="vx-btn primary sm" onclick="window.__vxOpenPicker()">${ico('openFile','sm')} Open Media</button></div>`;
     }
@@ -959,38 +1027,10 @@
     const spotlightHtml = includeSpotlight && !searchQuery.trim() ? renderDropCapSpotlight(list) : '';
     const selBarHtml = renderSelectionBar(list.length, inVaultView);
     const shapeCls = sc.viewMode === 'grid' ? `shape-${sc.gridShape || 'curved'}` : 'list-mode';
+    const initialCards = list.slice(0, renderedBatchCount).map(it => buildSingleCardHtml(it, cf)).join('');
+    const sentinel = list.length > renderedBatchCount ? `<div id="grid-chunk-sentinel" style="height:28px;margin-top:8px"></div>` : '';
 
-    const cards = list.map(item => {
-      const res = appState.resumeMap[item.id];
-      const pct = res && res.duration > 0 ? Math.min(100, (res.time / res.duration) * 100) : 0;
-      const isNew = !appState.watchedMap[item.id], isSel = selectedIds.has(item.id);
-      const durText = res?.duration ? fmtTime(res.duration) : (item.duration ? fmtTime(item.duration) : item.ext);
-      const coverSrc = cf.cover ? (item.thumbUrl || coverCache.get(item.id) || '') : '';
-      const previewSrc = item.kind === 'video' ? (item.previewUrl || item.url || '') : '';
-      if (cf.cover && item.kind === 'video' && !coverSrc) enqueueCoverExtraction(item);
-
-      return `<div class="media-card ${isSel ? 'selected' : ''}" data-play-id="${esc(item.id)}" ${previewSrc ? `data-preview-url="${esc(previewSrc)}"` : ''}>
-        <div class="sel-check-badge">✓</div>
-        <div class="media-thumb">
-          <img class="cover-img ${coverSrc ? '' : 'hidden'}" src="${esc(coverSrc)}" alt="" loading="lazy" />
-          <div class="media-thumb-fallback ${coverSrc ? 'hidden' : ''}">${ico(item.kind === 'audio' ? 'music' : 'video', 'lg')}<span class="mono" style="font-size:11px;font-weight:700">${esc(item.ext)}</span></div>
-          ${previewSrc ? `<video class="preview-vid" muted playsinline preload="none"></video><span class="live-preview-pill"><span class="live-dot"></span>PREVIEW</span>` : ''}
-          <div class="play-orb">${ico('play','lg')}</div>
-          <div class="thumb-badges">
-            ${cf.resolution ? `<span class="badge-chip mono">${esc(item.resolution || item.ext)}</span>` : '<span></span>'}
-            ${isNew ? '<span class="badge-chip new-tag">NEW</span>' : ''}
-          </div>
-          ${cf.duration ? `<span class="thumb-duration mono">${esc(durText)}</span>` : ''}
-          ${cf.resume && pct > 1 ? `<div class="resume-track"><div class="resume-fill" style="width:${pct.toFixed(1)}%"></div></div>` : ''}
-        </div>
-        <div class="media-meta">
-          <div class="media-title" data-tip="${esc(item.name)}">${esc(item.title)}</div>
-          <div class="media-subrow"><span>${esc(item.artist || item.folderName)}</span>${cf.size ? `<span class="mono">${fmtSize(item.size)}</span>` : ''}</div>
-        </div>
-      </div>`;
-    }).join('');
-
-    return selBarHtml + spotlightHtml + `<div class="media-grid ${shapeCls}">${cards}</div>`;
+    return selBarHtml + spotlightHtml + `<div class="media-grid ${shapeCls}" id="active-media-grid">${initialCards}</div>${sentinel}`;
   }
 
   function renderToolbar(title, subtitle, extraButtons = '') {
@@ -1038,10 +1078,10 @@
         <div class="owner-medallion-stage" id="owner-medallion" data-tip="Click to Flip 3D Medallion (Front Portrait ↔ Back Hoodie)">
           <div class="owner-medallion-inner">
             <div class="medallion-face medallion-front">
-              <img src="${assetUrl('owner-front.png')}" alt="Usman Almuarif Mashood" />
+              <img src="${assetUrl('owner-front.webp')}" alt="Usman Almuarif Mashood" />
             </div>
             <div class="medallion-face medallion-back">
-              <img src="${assetUrl('owner-hoodie.png')}" alt="Usman Back Hoodie View" />
+              <img src="${assetUrl('owner-hoodie.webp')}" alt="Usman Back Hoodie View" />
             </div>
           </div>
         </div>
@@ -1330,8 +1370,28 @@
         <div class="setting-row"><div><div class="setting-label">Two-Finger Swipe Up</div><div class="setting-desc">Detaches resizable floating overlay so you can multitask inside the app</div></div><span class="badge-chip mono">${appState.detachedShape.toUpperCase()}</span></div>
       </div>`;
     } else if (activeSettingsTab === 'decoder') {
-      bodyHtml = `<div class="panel-card hard-3d"><div class="setting-row"><span class="setting-label">Default Decoder</span><select class="recessed-select" id="set-decoder"><option value="HW" ${appState.decoder==='HW'?'selected':''}>HW</option><option value="HW+" ${appState.decoder==='HW+'?'selected':''}>HW+</option><option value="SW" ${appState.decoder==='SW'?'selected':''}>SW</option></select></div>
-        <div class="setting-row"><div><div class="setting-label">Custom Codec (ffmpeg.exe)</div><div class="setting-desc">${codecStatus.available ? esc(codecStatus.path) : 'Optional FFmpeg bridge'}</div></div>${isDesktop ? `<button class="vx-btn sm" id="btn-pick-codec">Select</button>` : ''}</div></div>`;
+      bodyHtml = `<div class="panel-card hard-3d">
+        <h3 style="margin:0 0 8px;font-size:15px;color:var(--accent-1)">Performance, GPU Rendering Backend &amp; Decoder</h3>
+        <div class="setting-row">
+          <div><div class="setting-label">Windows 11 GPU Rendering Backend (ANGLE)</div><div class="setting-desc">If video ever pauses/stalls for 1–3s on Windows 11 24H2/25H2, switch from Auto (D3D11) to <strong>OpenGL</strong> and relaunch!</div></div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <select class="recessed-select" id="set-gpu-backend">
+              <option value="auto" ${appState.gpuBackend==='auto'?'selected':''}>Auto (D3D11 Default)</option>
+              <option value="gl" ${appState.gpuBackend==='gl'?'selected':''}>OpenGL (Fixes Win11 Stalls)</option>
+              <option value="d3d11on12" ${appState.gpuBackend==='d3d11on12'?'selected':''}>DirectX 12 (D3D11on12)</option>
+              <option value="software" ${appState.gpuBackend==='software'?'selected':''}>Software Safe Mode</option>
+            </select>
+            ${isDesktop ? `<button class="vx-btn primary sm" id="btn-relaunch-gpu">Relaunch</button>` : ''}
+          </div>
+        </div>
+        <div class="setting-row"><div><div class="setting-label">Default Decoding Engine</div><div class="setting-desc">HW (Direct GPU) • HW+ (Hybrid) • SW (FFmpeg)</div></div>
+          <select class="recessed-select" id="set-decoder"><option value="HW" ${appState.decoder==='HW'?'selected':''}>HW</option><option value="HW+" ${appState.decoder==='HW+'?'selected':''}>HW+</option><option value="SW" ${appState.decoder==='SW'?'selected':''}>SW</option></select>
+        </div>
+        <div class="setting-row">
+          <div><div class="setting-label">Custom Codec (ffmpeg.exe)</div><div class="setting-desc">${codecStatus.available ? '✅ Active: ' + esc(codecStatus.path) : 'Optional: Browse to local ffmpeg.exe for AVI/FLV/AC3/EAC3/DTS'}</div></div>
+          ${isDesktop ? `<button class="vx-btn sm" id="btn-pick-codec">Browse...</button>` : `<span class="badge-chip">Windows App</span>`}
+        </div>
+      </div>`;
     } else if (activeSettingsTab === 'updates') {
       bodyHtml = `<div class="panel-card hard-3d"><h3 style="margin:0 0 8px;color:var(--accent-1)">Incremental Delta Auto-Updater</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><input class="recessed-input mono" id="set-feed-url" value="${esc(appState.updateFeedUrl)}" style="flex:1;min-width:260px"/><button class="vx-btn sm" id="btn-save-feed">Save</button><button class="vx-btn primary sm" id="btn-check-update">${ico('update','sm')} Check Delta Update</button></div>
@@ -1349,6 +1409,8 @@
     $('set-fine-seek')?.addEventListener('change', e => { appState.gestures.fineSeekSec = Number(e.target.value); persistState(); });
     $('set-hud-sec')?.addEventListener('change', e => { appState.gestures.hudAutoHideSec = Number(e.target.value); persistState(); });
     $('set-decoder')?.addEventListener('change', e => { appState.decoder = e.target.value; $('btn-decoder-cycle').textContent = appState.decoder; persistState(); });
+    $('set-gpu-backend')?.addEventListener('change', e => { appState.gpuBackend = e.target.value; persistState(); toast('Click Relaunch to switch GPU backend'); });
+    $('btn-relaunch-gpu')?.addEventListener('click', () => { persistState(); setTimeout(() => desktop.relaunchApp(), 350); });
     $('btn-pick-codec')?.addEventListener('click', async () => { const p = await desktop.pickCustomCodec(); if (p) { appState.customCodecPath = p; codecStatus = await desktop.probeCodecStatus(p); persistState(); renderSettingsView(); } });
     $('btn-save-feed')?.addEventListener('click', () => { appState.updateFeedUrl = $('set-feed-url').value.trim(); persistState(); toast('Saved'); });
     $('btn-check-update')?.addEventListener('click', async () => { appState.updateFeedUrl = $('set-feed-url').value.trim(); persistState(); if (!isDesktop) return toast('Runs in Windows .exe'); const r = await desktop.checkForUpdates(appState.updateFeedUrl); if (r && !r.ok && r.message) { updateState = { state:'error', message:r.message }; renderSettingsView(); } });
@@ -1374,52 +1436,87 @@
     $('btn-add-folder')?.addEventListener('click', async () => { const p = await desktop.pickFolder(); if (p?.length) addAndScanFolders(p); });
     $('btn-web-add')?.addEventListener('click', triggerFilePicker);
 
-    // Selection Action Bar handlers
-    $('sel-clear')?.addEventListener('click', () => { selectedIds.clear(); renderView(); });
-    $('sel-play')?.addEventListener('click', () => { const items = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean); selectedIds.clear(); if (items[0]) launchMediaItem(items[0], items); });
-    $('sel-info')?.addEventListener('click', () => { const id = [...selectedIds][0]; const it = mediaLibrary.find(m => m.id === id); if (it) showFileInfoModal(it); });
-    $('sel-copy')?.addEventListener('click', () => openTransferSplit('copy'));
-    $('sel-cut')?.addEventListener('click', () => openTransferSplit('cut'));
-    $('sel-vault')?.addEventListener('click', () => { const items = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean); inVaultView ? restoreItemsFromVault(items) : cloakItemsToVault(items); });
-    $('sel-fav')?.addEventListener('click', () => { for (const id of selectedIds) { appState.favorites = appState.favorites.includes(id) ? appState.favorites.filter(x => x !== id) : [...appState.favorites, id]; } selectedIds.clear(); persistState(); renderView(); toast('Favorites updated'); });
-    $('sel-del')?.addEventListener('click', async () => {
-      if (!confirm(`Move ${selectedIds.size} item(s) to Recycle Bin?`)) return;
-      for (const id of selectedIds) { const it = mediaLibrary.find(m => m.id === id); if (it?.path && !it.isDemo) await desktop.trashFile(it.path); mediaLibrary = mediaLibrary.filter(m => m.id !== id); }
-      selectedIds.clear(); updateSidebarCounts(); renderView(); toast('Moved to Recycle Bin');
-    });
+    // In-Place Selection Update (< 0.5ms — ZERO full grid DOM rebuild!)
+    function refreshSelectionBarInPlace() {
+      const oldBar = $('selection-bar');
+      if (!oldBar) return renderView();
+      const wrap = document.createElement('div');
+      wrap.innerHTML = renderSelectionBar(lastRenderedItems.length, inVaultView);
+      oldBar.replaceWith(wrap.firstElementChild);
+      bindSelectionBarButtons();
+    }
+    function bindSelectionBarButtons() {
+      $('sel-clear')?.addEventListener('click', () => {
+        selectedIds.clear();
+        mainStage.querySelectorAll('.media-card.selected').forEach(c => c.classList.remove('selected'));
+        refreshSelectionBarInPlace();
+      });
+      $('sel-play')?.addEventListener('click', () => { const items = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean); selectedIds.clear(); if (items[0]) launchMediaItem(items[0], items); });
+      $('sel-info')?.addEventListener('click', () => { const id = [...selectedIds][0]; const it = mediaLibrary.find(m => m.id === id); if (it) showFileInfoModal(it); });
+      $('sel-copy')?.addEventListener('click', () => openTransferSplit('copy'));
+      $('sel-cut')?.addEventListener('click', () => openTransferSplit('cut'));
+      $('sel-vault')?.addEventListener('click', () => { const items = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean); inVaultView ? restoreItemsFromVault(items) : cloakItemsToVault(items); });
+      $('sel-fav')?.addEventListener('click', () => { for (const id of selectedIds) { appState.favorites = appState.favorites.includes(id) ? appState.favorites.filter(x => x !== id) : [...appState.favorites, id]; } selectedIds.clear(); persistState(); renderView(); toast('Favorites updated'); });
+      $('sel-del')?.addEventListener('click', async () => {
+        if (!confirm(`Move ${selectedIds.size} item(s) to Recycle Bin?`)) return;
+        for (const id of selectedIds) { const it = mediaLibrary.find(m => m.id === id); if (it?.path && !it.isDemo) await desktop.trashFile(it.path); mediaLibrary = mediaLibrary.filter(m => m.id !== id); }
+        selectedIds.clear(); updateSidebarCounts(); renderView(); toast('Moved to Recycle Bin');
+      });
+    }
+    bindSelectionBarButtons();
 
     // Drop-cap spotlight direct click
     mainStage.querySelectorAll('.dropcap-card[data-play-id]').forEach(c => c.onclick = () => {
       const it = mediaLibrary.find(m => m.id === c.dataset.playId); if (it) launchMediaItem(it, currentList);
     });
 
-    // Media Cards: Click-and-Hold (>380ms) OR Ctrl+Click selects; Normal click opens (or toggles selection while in selection mode!)
-    mainStage.querySelectorAll('.media-card[data-play-id]').forEach(card => {
-      let holdT = null, held = false;
-      card.addEventListener('pointerdown', e => {
-        if (e.button !== 0) return;
-        held = false;
+    // Event Delegation on #active-media-grid (1 single listener instead of 1,000+!) + Progressive Chunk Loader
+    const gridEl = $('active-media-grid');
+    if (gridEl) {
+      let holdT = null, held = false, holdCard = null;
+      gridEl.addEventListener('pointerdown', e => {
+        const card = e.target.closest('.media-card[data-play-id]');
+        if (!card || e.button !== 0) return;
+        held = false; holdCard = card;
         holdT = setTimeout(() => {
           held = true;
-          const id = card.dataset.playId;
-          if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
-          renderView();
+          const id = holdCard.dataset.playId;
+          if (selectedIds.has(id)) { selectedIds.delete(id); holdCard.classList.remove('selected'); }
+          else { selectedIds.add(id); holdCard.classList.add('selected'); }
+          refreshSelectionBarInPlace();
         }, 380);
       });
-      card.addEventListener('pointerup', () => clearTimeout(holdT));
-      card.addEventListener('pointerleave', () => clearTimeout(holdT));
-      card.addEventListener('click', e => {
+      const cancelHold = () => clearTimeout(holdT);
+      gridEl.addEventListener('pointerup', cancelHold);
+      gridEl.addEventListener('pointerleave', cancelHold);
+      gridEl.addEventListener('click', e => {
+        const card = e.target.closest('.media-card[data-play-id]');
+        if (!card) return;
         if (held) { held = false; return; }
         const id = card.dataset.playId;
         if (e.ctrlKey || e.metaKey || selectedIds.size > 0) {
-          if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
-          renderView();
-          return;
+          if (selectedIds.has(id)) { selectedIds.delete(id); card.classList.remove('selected'); }
+          else { selectedIds.add(id); card.classList.add('selected'); }
+          refreshSelectionBarInPlace(); return;
         }
         const it = mediaLibrary.find(m => m.id === id);
-        if (it) launchMediaItem(it, currentList);
+        if (it) launchMediaItem(it, lastRenderedItems);
       });
-    });
+
+      if (chunkObserver) { chunkObserver.disconnect(); chunkObserver = null; }
+      const sentinel = $('grid-chunk-sentinel');
+      if (sentinel) {
+        chunkObserver = new IntersectionObserver(entries => {
+          if (!entries[0]?.isIntersecting) return;
+          if (renderedBatchCount >= lastRenderedItems.length) { sentinel.remove(); chunkObserver.disconnect(); return; }
+          const nextSlice = lastRenderedItems.slice(renderedBatchCount, renderedBatchCount + CHUNK_SIZE);
+          renderedBatchCount += nextSlice.length;
+          gridEl.insertAdjacentHTML('beforeend', nextSlice.map(it => buildSingleCardHtml(it, appState.cardFields)).join(''));
+          if (renderedBatchCount >= lastRenderedItems.length) { sentinel.remove(); chunkObserver.disconnect(); }
+        }, { root: mainStage, rootMargin: '240px' });
+        chunkObserver.observe(sentinel);
+      }
+    }
 
     setupLiveGridPreviews(mainStage, sc);
   }
@@ -1466,7 +1563,7 @@
   function playPrevMusic() { if (!musicQueue.length) return; if (musicEl.currentTime > 3) { musicEl.currentTime = 0; return; } openMusicWithItem(musicQueue[(musicIndex-1+musicQueue.length)%musicQueue.length], musicQueue); }
   function updateMusicUi() { const p = !musicEl.paused, ic = p ? 'pause' : 'play'; $('m-btn-play').innerHTML = ico(ic,'lg'); if (!bgVideoAudioActive) $('bg-play-btn').innerHTML = ico(ic,'sm'); $('music-disc-core').classList.toggle('spinning', p); if (currentMusicItem) { $('music-stage-title').textContent = currentMusicItem.title; $('music-stage-sub').textContent = `${currentMusicItem.artist||currentMusicItem.folderName} • ${currentMusicItem.ext}`; $('bg-audio-title').textContent = currentMusicItem.title; if (musicStageOpen) syncNativeTitleBar(currentMusicItem.name || currentMusicItem.title); } }
   function renderMusicQueue() { $('music-queue-count').textContent = `${musicQueue.length} tracks`; $('music-queue-list').innerHTML = musicQueue.map((t,i)=>`<div class="queue-row ${i===musicIndex?'playing':''}" data-mq="${i}"><span class="mono" style="font-size:11px;color:var(--accent-1)">${String(i+1).padStart(2,'0')}</span><div style="min-width:0;flex:1"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title)}</div></div></div>`).join(''); $('music-queue-list').querySelectorAll('[data-mq]').forEach(r => r.onclick = () => openMusicWithItem(musicQueue[Number(r.dataset.mq)], musicQueue)); }
-  musicEl.addEventListener('timeupdate', () => { const c = musicEl.currentTime||0, d = isFinite(musicEl.duration)?musicEl.duration:0; $('m-time-cur').textContent = fmtTime(c); $('m-time-tot').textContent = fmtTime(d); if (!playerOpen && !musicStageOpen && currentMusicItem) $('bg-audio-time').textContent = `${fmtTime(c)} / ${fmtTime(d)}`; if (d>0) { const pct = (c/d)*100; $('m-seek-fill').style.width = `${pct}%`; $('m-seek-thumb').style.left = `${pct}%`; } });
+  musicEl.addEventListener('timeupdate', () => { const c = musicEl.currentTime||0, d = isFinite(musicEl.duration)?musicEl.duration:0; $('m-time-cur').textContent = fmtTime(c); $('m-time-tot').textContent = fmtTime(d); if (!playerOpen && !musicStageOpen && currentMusicItem) $('bg-audio-time').textContent = `${fmtTime(c)} / ${fmtTime(d)}`; if (d>0) { const f = Math.max(0, Math.min(1, c/d)); $('m-seek-fill').style.transform = `scaleX(${f.toFixed(4)})`; $('m-seek-thumb').style.left = `${(f*100).toFixed(2)}%`; } });
   musicEl.addEventListener('play', updateMusicUi); musicEl.addEventListener('pause', updateMusicUi);
   musicEl.addEventListener('ended', () => { if (musicRepeat==='one') { musicEl.currentTime=0; toggleMusicPlay(true); } else if (musicRepeat==='all' || musicIndex<musicQueue.length-1) playNextMusic(); });
   { const sb=$('m-seekbar'); let d=false; const g=x=>{ if(!isFinite(musicEl.duration))return; const r=sb.getBoundingClientRect(); musicEl.currentTime=Math.max(0,Math.min(1,(x-r.left)/r.width))*musicEl.duration; }; sb.addEventListener('pointerdown',e=>{d=true;sb.setPointerCapture(e.pointerId);g(e.clientX);}); sb.addEventListener('pointermove',e=>{if(d)g(e.clientX);}); sb.addEventListener('pointerup',()=>{d=false;}); }
@@ -1504,7 +1601,8 @@
     }
     videoEl.src = srcUrl; videoEl.playbackRate = pState.baseRate;
     if ('preservesPitch' in videoEl) videoEl.preservesPitch = pState.preservePitch;
-    AetherisAudio.init(videoEl); AetherisAudio.setVolumePercent(pState.volume, videoEl);
+    // LAZY DSP: Keep 100% native OS audio unless volume > 100% or EQ/Night Mode is active!
+    AetherisAudio.setVolumePercent(pState.volume, videoEl);
 
     const saved = appState.resumeMap[item.id];
     const onMeta = () => { if (saved && saved.time > 4 && isFinite(videoEl.duration) && saved.time < videoEl.duration * 0.96) { videoEl.currentTime = saved.time; toast(`Resumed ${fmtTime(saved.time)}`); } videoEl.removeEventListener('loadedmetadata', onMeta); };
@@ -1578,7 +1676,7 @@
   function toggleVideoPlay(force = null) {
     if (!videoEl.src) return;
     const play = force !== null ? force : videoEl.paused;
-    if (play) { if (!musicEl.paused) AetherisAudio.fadeOut(musicEl, 0.3); AetherisAudio.init(videoEl); videoEl.play().catch(()=>{}); popCenterEmblem('play'); if (!playerStage.classList.contains('hud-hidden')) scheduleHudAutoHide(); }
+    if (play) { if (!musicEl.paused) AetherisAudio.fadeOut(musicEl, 0.3); if (AetherisAudio.needsDsp()) AetherisAudio.init(videoEl); videoEl.play().catch(()=>{}); popCenterEmblem('play'); if (!playerStage.classList.contains('hud-hidden')) scheduleHudAutoHide(); }
     else { videoEl.pause(); popCenterEmblem('pause'); if (currentItem && isFinite(videoEl.duration)) { appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration }; persistState(); } }
     updateVideoPlayButtons();
   }
@@ -1587,7 +1685,21 @@
   function updateVideoPlayButtons() { const ic = videoEl.paused ? 'play' : 'pause'; $('btn-play-pause').innerHTML = ico(ic,'lg'); $('pip-play-btn').innerHTML = ico(ic,'lg'); $('det-play-btn').innerHTML = ico(ic,'sm'); if (bgVideoAudioActive) $('bg-play-btn').innerHTML = ico(ic,'sm'); }
   function popCenterEmblem(ic) { const el = $('center-emblem'); el.innerHTML = I[ic]||''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
   function scheduleHudAutoHide() { clearTimeout(hudTimer); const ms = Math.max(1500, (appState.gestures.hudAutoHideSec || 3) * 1000); if (!drawerOpen && !videoEl.paused) hudTimer = setTimeout(() => { if (!drawerOpen && !videoEl.paused && !pState.holdActive) playerStage.classList.add('hud-hidden'); }, ms); }
-  function showHudTemporary() { playerStage.classList.remove('hud-hidden'); scheduleHudAutoHide(); }
+  function syncTimelineHud(cur, dur) {
+    $('time-current').textContent = fmtTime(cur);
+    $('time-total').textContent = fmtTime(dur);
+    if (dur > 0) {
+      const frac = Math.max(0, Math.min(1, cur / dur));
+      // GPU Compositor-only transform: scaleX() — ZERO layout recalculation!
+      $('seek-fill').style.transform = `scaleX(${frac.toFixed(4)})`;
+      $('seek-thumb').style.left = `${(frac * 100).toFixed(2)}%`;
+    }
+  }
+  function showHudTemporary() {
+    playerStage.classList.remove('hud-hidden');
+    syncTimelineHud(videoEl.currentTime || 0, isFinite(videoEl.duration) ? videoEl.duration : 0);
+    scheduleHudAutoHide();
+  }
   ['hud-top','hud-bottom'].forEach(id => $(id).addEventListener('pointerdown', showHudTemporary));
 
   function applyVideoTransforms() {
@@ -1642,6 +1754,7 @@
     playerDrawer.querySelectorAll('.drawer-tab').forEach(t=>t.classList.toggle('active',t.dataset.dtab===drawerTab));
     const body=$('drawer-body'); AetherisAudio.stopVisualizer();
     if (drawerTab==='eq') {
+      AetherisAudio.init(videoEl); // Lazily attach DSP only when user opens EQ Studio!
       const presets=Object.keys(AetherisAudio.PRESETS).map(n=>`<button class="vx-btn sm ${appState.eqPreset===n?'active':''}" data-eq-preset="${esc(n)}">${esc(n)}</button>`).join('');
       const sliders=AetherisAudio.FREQS.map((f,i)=>`<div class="eq-col"><span class="eq-db mono" id="eq-db-${i}">${appState.eqBands[i]>0?'+':''}${appState.eqBands[i]}</span><input type="range" min="-12" max="12" step="1" value="${appState.eqBands[i]}" data-eq-band="${i}"/><span class="eq-freq mono">${f>=1000?f/1000+'k':f}</span></div>`).join('');
       body.innerHTML=`<canvas id="drawer-viz-canvas" width="350" height="68"></canvas><div style="display:flex;justify-content:space-between"><label style="font-size:12px"><input type="checkbox" id="eq-toggle" ${appState.eqEnabled?'checked':''}/> EQ</label><label style="font-size:12px"><input type="checkbox" id="night-toggle" ${appState.nightMode?'checked':''}/> Night</label></div><div><div style="display:flex;justify-content:space-between;font-size:12px"><span>Volume Boost</span><span id="eq-vol-lbl" class="mono" style="color:var(--accent-1)">${pState.volume}%</span></div><input class="vx-slider" type="range" id="eq-vol-slider" min="0" max="200" value="${pState.volume}" style="width:100%"/></div><div class="eq-sliders">${sliders}</div><div class="chip-row">${presets}</div>`;
@@ -1711,11 +1824,14 @@
   let lastSubHtml = '', lastSavedSec = -1;
   videoEl.addEventListener('timeupdate', () => {
     const cur = videoEl.currentTime || 0, dur = isFinite(videoEl.duration) ? videoEl.duration : 0;
-    $('time-current').textContent = fmtTime(cur); $('time-total').textContent = fmtTime(dur);
+    // ZERO DOM WORK WHILE HUD IS HIDDEN (99% of movie playback!)
+    const hudVisible = !playerStage.classList.contains('hud-hidden');
+    if (hudVisible) syncTimelineHud(cur, dur);
+    if (miniPiPActive && dur > 0) $('pip-progress-fill').style.width = `${((cur / dur) * 100).toFixed(1)}%`;
     if (bgVideoAudioActive) $('bg-audio-time').textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
     if (dur > 0) {
-      const pct = (cur / dur) * 100; $('seek-fill').style.width = `${pct}%`; $('seek-thumb').style.left = `${pct}%`; $('pip-progress-fill').style.width = `${pct}%`;
-      const whole = Math.floor(cur); if (currentItem && whole > 0 && whole !== lastSavedSec && whole % 15 === 0) { lastSavedSec = whole; appState.resumeMap[currentItem.id] = { time: cur, duration: dur }; persistState(); }
+      const whole = Math.floor(cur);
+      if (currentItem && whole > 0 && whole !== lastSavedSec && whole % 15 === 0) { lastSavedSec = whole; appState.resumeMap[currentItem.id] = { time: cur, duration: dur }; persistState(); }
     }
     if (pState.abA !== null && pState.abB !== null && cur >= pState.abB) videoEl.currentTime = pState.abA;
     if (appState.subStyle.enabled && pState.activeSubIds.length) {

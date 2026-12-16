@@ -13,7 +13,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.yml': 'text/yaml; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.mp4': 'video/mp4',
+  '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.mp4': 'video/mp4',
   '.mp3': 'audio/mpeg', '.srt': 'text/plain; charset=utf-8',
   '.exe': 'application/vnd.microsoft.portable-executable', '.blockmap': 'application/octet-stream'
 };
@@ -44,12 +44,12 @@ const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent(parsed.pathname);
 
   if (urlPath === '/api/exe-info') {
-    const setupName = 'Aetheris-VX-Setup-2.3.0-Win11-x64.exe';
+    const setupName = 'Aetheris-VX-Setup-2.4.0-Win11-x64.exe';
     const setupPath = path.join(DIST_DIR, setupName);
     const exists = fs.existsSync(setupPath);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      exists, name: setupName, version: '2.3.0',
+      exists, name: setupName, version: '2.4.0',
       hasBlockmap: fs.existsSync(setupPath + '.blockmap'),
       size: exists ? fs.statSync(setupPath).size : 0,
       downloadUrl: exists ? `/dist/${setupName}` : ''
@@ -57,21 +57,22 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Embedded Subtitle Demo API (auto-detects & extracts mov_text inside demo MP4!)
   if (urlPath === '/api/embedded-subs') {
     const file = path.basename(parsed.searchParams.get('file') || '');
     const full = path.join(DEMO_DIR, file);
     if (!fs.existsSync(full)) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"tracks":[]}'); return; }
-    const tracks = embeddedSubs.listEmbeddedSubtitles(full, null);
-    const extractIdx = parsed.searchParams.get('extract');
-    if (extractIdx !== null && tracks[Number(extractIdx)]) {
-      const ex = embeddedSubs.extractEmbeddedSubtitle(full, tracks[Number(extractIdx)], null);
+    (async () => {
+      const tracks = await embeddedSubs.listEmbeddedSubtitles(full, null);
+      const extractIdx = parsed.searchParams.get('extract');
+      if (extractIdx !== null && tracks[Number(extractIdx)]) {
+        const ex = await embeddedSubs.extractEmbeddedSubtitle(full, tracks[Number(extractIdx)], null);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ track: tracks[Number(extractIdx)], ...(ex || {}) }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ track: tracks[Number(extractIdx)], ...(ex || {}) }));
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ tracks }));
+      res.end(JSON.stringify({ tracks }));
+    })().catch(() => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"tracks":[]}'); });
     return;
   }
 

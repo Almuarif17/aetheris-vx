@@ -128,8 +128,22 @@ window.AetherisAudio = (() => {
     }
   }
 
+  function needsDsp() {
+    if (volumePercent > 100 || nightMode) return true;
+    if (eqEnabled && bands.some(v => Math.abs(v) > 0.01)) return true;
+    return false;
+  }
+
+  function isAttached(mediaEl) { return attachedEls.has(mediaEl); }
+
   function setVolumePercent(pct, mediaEl) {
     volumePercent = Math.max(0, Math.min(200, Math.round(pct)));
+    // LAZY WEB AUDIO DSP: Keep native OS audio when <=100% & flat EQ (ZERO pause/resume stutter!)
+    if (mediaEl && !attachedEls.has(mediaEl) && !needsDsp()) {
+      mediaEl.volume = volumePercent / 100;
+      return volumePercent;
+    }
+    if (mediaEl && !attachedEls.has(mediaEl)) init(mediaEl);
     if (masterGain && ctx) {
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       masterGain.gain.setTargetAtTime(volumePercent / 100, ctx.currentTime, 0.015);
@@ -256,7 +270,7 @@ window.AetherisAudio = (() => {
   }
 
   return {
-    FREQS, PRESETS, init, fadeIn, fadeOut,
+    FREQS, PRESETS, init, fadeIn, fadeOut, needsDsp, isAttached,
     setVolumePercent, getVolumePercent: () => volumePercent,
     setBand, setBands, getBands: () => [...bands], applyPreset,
     setEqEnabled, setNightMode, startVisualizer, startRadialVisualizer, stopVisualizer

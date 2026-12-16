@@ -229,7 +229,7 @@ h1, h2, h3, .display-font {
   gap: 8px;
   padding: 9px 15px;
   border-radius: 12px;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Segoe UI Variable', 'Inter', system-ui, sans-serif;
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -240,8 +240,8 @@ h1, h2, h3, .display-font {
   box-shadow:
     inset 0 1px 0 var(--rim-top),
     inset 0 -2px 0 var(--rim-bot),
-    0 6px 14px var(--shadow-deep);
-  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    0 5px 12px var(--shadow-deep);
+  transition: transform 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
   overflow: hidden;
 }
 .vx-btn::after {
@@ -1112,8 +1112,10 @@ body.web-pip #pip-minimal-overlay { display: flex !important; }
 /* ==========================================================================
    EXTRAORDINARY NATIVE-CLASS 3D SONIC MUSIC STAGE
    ========================================================================== */
+/* Static Zero-Cost Music Ambilight + Smooth Transition */
 #music-stage {
-  background: radial-gradient(circle at 50% 42%, var(--glow-2), var(--bg-void) 68%);
+  background: radial-gradient(circle at 50% 42%, var(--sonic-ambient, var(--glow-2)), var(--bg-void) 68%);
+  transition: background 0.7s ease;
   overflow: hidden;
 }
 .music-topbar {
@@ -1425,7 +1427,11 @@ body.web-pip #pip-minimal-overlay { display: flex !important; }
 .seekbar-wrap:hover .seekbar-track { height: 9px; }
 .seekbar-buffered { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: rgba(255,255,255,0.22); }
 .seekbar-ab { position: absolute; top: -2px; bottom: -2px; background: rgba(255,190,59,0.55); border: 1px solid #ffbe3b; border-radius: 4px; display: none; }
-.seekbar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: var(--accent-grad); box-shadow: 0 0 14px var(--glow-1); }
+.seekbar-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+  border-radius: 99px; background: var(--accent-grad); box-shadow: 0 0 12px var(--glow-1);
+  transform-origin: left center; transform: scaleX(0); will-change: transform;
+}
 .seekbar-thumb {
   position: absolute; top: 50%; width: 16px; height: 16px; border-radius: 50%;
   background: #fff; border: 3px solid var(--accent-1);
