@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aetheris VX 2.2 — Next-Gen 3D Media & Sonic Engine</title>
+  <title>Aetheris VX v2.5.0 — Next-Gen 3D Media &amp; Sonic Engine</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -31,61 +31,68 @@
 
     <!-- MAIN WORKSPACE -->
     <div id="workspace">
-      <!-- COLLAPSIBLE ICON-ONLY / FULL LEFT SIDEBAR -->
-      <aside id="sidebar">
-        <button class="nav-item" id="btn-toggle-sidebar" title="Collapse / Expand Sidebar">
-          <span class="vx-ico" data-icon="panel"></span>
-          <span class="nav-label">Collapse Panel</span>
-        </button>
-        <button class="nav-item" id="btn-quick-open" title="Open Media File (Ctrl+O)">
-          <span class="vx-ico" data-icon="openFile" style="color:var(--accent-1)"></span>
-          <span class="nav-label" style="color:var(--accent-1);font-weight:700">Open Media</span>
-        </button>
+      <!-- FIXED-SLOT COLLAPSIBLE SIDEBAR (ZERO LAYOUT JUMP / FLICKER-FREE HOVER AUTO-EXPAND) -->
+      <div id="sidebar-slot">
+        <aside id="sidebar">
+          <button class="nav-item" id="btn-toggle-sidebar" title="Collapse / Expand Sidebar">
+            <span class="vx-ico" data-icon="panel"></span>
+            <span class="nav-label">Collapse Panel</span>
+          </button>
+          <button class="nav-item" id="btn-quick-open" title="Open Media File (Ctrl+O)">
+            <span class="vx-ico" data-icon="openFile" style="color:var(--accent-1)"></span>
+            <span class="nav-label" style="color:var(--accent-1);font-weight:700">Open Media</span>
+          </button>
+          <button class="nav-item" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
+            <span class="vx-ico" data-icon="command"></span>
+            <span class="nav-label">Quick Jump</span>
+            <span class="nav-count mono" style="font-size:9.5px">Ctrl+K</span>
+          </button>
 
-        <div class="nav-section-label">Library</div>
-        <button class="nav-item active" data-view="folders" title="Folders"><span class="vx-ico" data-icon="folder"></span><span class="nav-label">Folders</span><span class="nav-count mono" id="cnt-folders">0</span></button>
-        <button class="nav-item" data-view="videos" title="All Videos"><span class="vx-ico" data-icon="video"></span><span class="nav-label">All Videos</span><span class="nav-count mono" id="cnt-videos">0</span></button>
-        <button class="nav-item" data-view="audio" title="Music & Sonic"><span class="vx-ico" data-icon="music"></span><span class="nav-label">Music & Sonic</span><span class="nav-count mono" id="cnt-audio">0</span></button>
-        <button class="nav-item" data-view="playlists" title="Favorites & History"><span class="vx-ico" data-icon="star"></span><span class="nav-label">Favorites</span></button>
+          <div class="nav-section-label">Library</div>
+          <button class="nav-item active" data-view="folders" title="Folders"><span class="vx-ico" data-icon="folder"></span><span class="nav-label">Folders</span><span class="nav-count mono" id="cnt-folders">0</span></button>
+          <button class="nav-item" data-view="videos" title="All Videos"><span class="vx-ico" data-icon="video"></span><span class="nav-label">All Videos</span><span class="nav-count mono" id="cnt-videos">0</span></button>
+          <button class="nav-item" data-view="audio" title="Music & Sonic"><span class="vx-ico" data-icon="music"></span><span class="nav-label">Music & Sonic</span><span class="nav-count mono" id="cnt-audio">0</span></button>
+          <button class="nav-item" data-view="playlists" title="Favorites & History"><span class="vx-ico" data-icon="star"></span><span class="nav-label">Favorites</span></button>
 
-        <div class="nav-section-label">Studio</div>
-        <button class="nav-item" data-view="stream" title="Network Stream (Ctrl+L)"><span class="vx-ico" data-icon="globe"></span><span class="nav-label">Network Stream</span></button>
-        <button class="nav-item" data-view="vault" title="Privacy Vault"><span class="vx-ico" data-icon="shield"></span><span class="nav-label">Privacy Vault</span><span class="nav-count mono" id="cnt-vault">0</span></button>
-        <button class="nav-item" data-view="transfer" title="Wi-Fi Transfer"><span class="vx-ico" data-icon="wifi"></span><span class="nav-label">Wi-Fi Transfer</span></button>
-        <button class="nav-item" data-view="settings" title="Settings & Controls (Ctrl+,)"><span class="vx-ico" data-icon="settings"></span><span class="nav-label">Settings</span></button>
-        <button class="nav-item" data-view="about" title="About Creator"><span class="vx-ico" data-icon="user"></span><span class="nav-label">About Owner</span></button>
+          <div class="nav-section-label">Studio</div>
+          <button class="nav-item" data-view="stream" title="Network Stream (Ctrl+L)"><span class="vx-ico" data-icon="globe"></span><span class="nav-label">Network Stream</span></button>
+          <button class="nav-item" data-view="vault" title="Privacy Vault"><span class="vx-ico" data-icon="shield"></span><span class="nav-label">Privacy Vault</span><span class="nav-count mono" id="cnt-vault">0</span></button>
+          <button class="nav-item" data-view="transfer" title="Wi-Fi Transfer"><span class="vx-ico" data-icon="wifi"></span><span class="nav-label">Wi-Fi Transfer</span></button>
+          <button class="nav-item" data-view="settings" title="Settings & Controls (Ctrl+,)"><span class="vx-ico" data-icon="settings"></span><span class="nav-label">Settings</span></button>
+          <button class="nav-item" data-view="about" title="About Creator"><span class="vx-ico" data-icon="user"></span><span class="nav-label">About Owner</span></button>
 
-        <div id="drives-section" class="hidden">
-          <div class="nav-section-label">Volumes</div>
-          <div id="drives-list"></div>
-        </div>
-
-        <div id="installer-card" class="hidden">
-          <div class="inst-badge"><span class="vx-ico sm" data-icon="download"></span> WIN11 x64 SETUP</div>
-          <div class="inst-sub" id="exe-meta-text">Delta Auto-Updates ready.</div>
-          <a id="exe-download-link" class="vx-btn primary sm" style="width:100%;text-decoration:none" download>
-            <span class="vx-ico sm" data-icon="download"></span> Download .EXE
-          </a>
-        </div>
-
-        <!-- BRAND NAME, LOGO & THEME SWATCHES AT BOTTOM OF LEFT SIDEBAR -->
-        <div class="sidebar-brand-footer">
-          <div class="sidebar-theme-row" title="Switch Magical 3D Theme [T]">
-            <button class="theme-orb active" data-theme-pick="obsidian-forge" style="background:linear-gradient(135deg,#00e5ff,#8b5cf6);color:#00e5ff" title="Obsidian Forge"></button>
-            <button class="theme-orb" data-theme-pick="aether-prism" style="background:linear-gradient(135deg,#f472ff,#22d3ee);color:#f472ff" title="Aether Prism"></button>
-            <button class="theme-orb" data-theme-pick="solaris-gold" style="background:linear-gradient(135deg,#ffe58f,#ff6b2b);color:#ffc247" title="Solaris Gold"></button>
-            <button class="theme-orb" data-theme-pick="emerald-cybercore" style="background:linear-gradient(135deg,#10f5a0,#00c4ff);color:#10f5a0" title="Emerald Cybercore"></button>
-            <button class="theme-orb" data-theme-pick="cryo-frost" style="background:linear-gradient(135deg,#ffffff,#0070f3);color:#0070f3" title="Cryo Frost"></button>
+          <div id="drives-section" class="hidden">
+            <div class="nav-section-label">Volumes</div>
+            <div id="drives-list"></div>
           </div>
-          <div class="sidebar-brand-row">
-            <img id="sidebar-icon-img" class="sidebar-brand-logo" src="../../assets/icon-256.png" alt="Aetheris VX" />
-            <div class="sidebar-brand-text">
-              <div class="brand-title">AETHERIS VX</div>
-              <div class="brand-sub" id="env-badge">v2.2.0 • WIN11 x64</div>
+
+          <div id="installer-card" class="hidden">
+            <div class="inst-badge"><span class="vx-ico sm" data-icon="download"></span> WIN11 x64 SETUP</div>
+            <div class="inst-sub" id="exe-meta-text">Delta Auto-Updates ready.</div>
+            <a id="exe-download-link" class="vx-btn primary sm" style="width:100%;text-decoration:none" download>
+              <span class="vx-ico sm" data-icon="download"></span> Download .EXE
+            </a>
+          </div>
+
+          <!-- BRAND NAME, LOGO & THEME SWATCHES AT BOTTOM OF LEFT SIDEBAR -->
+          <div class="sidebar-brand-footer">
+            <div class="sidebar-theme-row" title="Switch Magical 3D Theme [T]">
+              <button class="theme-orb active" data-theme-pick="obsidian-forge" style="background:linear-gradient(135deg,#00e5ff,#8b5cf6);color:#00e5ff" title="Obsidian Forge"></button>
+              <button class="theme-orb" data-theme-pick="aether-prism" style="background:linear-gradient(135deg,#f472ff,#22d3ee);color:#f472ff" title="Aether Prism"></button>
+              <button class="theme-orb" data-theme-pick="solaris-gold" style="background:linear-gradient(135deg,#ffe58f,#ff6b2b);color:#ffc247" title="Solaris Gold"></button>
+              <button class="theme-orb" data-theme-pick="emerald-cybercore" style="background:linear-gradient(135deg,#10f5a0,#00c4ff);color:#10f5a0" title="Emerald Cybercore"></button>
+              <button class="theme-orb" data-theme-pick="cryo-frost" style="background:linear-gradient(135deg,#ffffff,#0070f3);color:#0070f3" title="Cryo Frost"></button>
+            </div>
+            <div class="sidebar-brand-row">
+              <img id="sidebar-icon-img" class="sidebar-brand-logo" src="../../assets/icon-256.png" alt="Aetheris VX" />
+              <div class="sidebar-brand-text">
+                <div class="brand-title">AETHERIS VX</div>
+                <div class="brand-sub" id="env-badge">v2.5.0 • WIN11 x64</div>
+              </div>
             </div>
           </div>
-        </div>
-      </aside>
+        </aside>
+      </div>
 
       <main id="main-stage"></main>
     </div>
@@ -174,7 +181,7 @@
             <div class="timeline-row">
               <span class="time-readout mono" id="m-time-cur">00:00</span>
               <div class="seekbar-wrap" id="m-seekbar">
-                <div class="seekbar-track"><div class="seekbar-fill" id="m-seek-fill" style="width:0%"></div><div class="seekbar-thumb" id="m-seek-thumb" style="left:0%"></div></div>
+                <div class="seekbar-track"><div class="seekbar-fill" id="m-seek-fill"></div><div class="seekbar-thumb" id="m-seek-thumb" style="left:0%"></div></div>
               </div>
               <span class="time-readout mono" id="m-time-tot">00:00</span>
             </div>
@@ -197,7 +204,13 @@
           </div>
         </div>
         <aside id="music-queue-drawer">
-          <div class="drawer-header"><strong class="display-font" style="font-size:13px;color:var(--accent-1)">MUSIC QUEUE</strong><span class="mono" id="music-queue-count" style="font-size:11px;color:var(--text-dim)">0</span></div>
+          <div class="drawer-header">
+            <strong class="display-font" style="font-size:13px;color:var(--accent-1)">MUSIC QUEUE</strong>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="mono" id="music-queue-count" style="font-size:11px;color:var(--text-dim)">0</span>
+              <button class="vx-btn sm sq" id="btn-music-queue-close" title="Hide Queue List" style="width:28px;height:28px"><span class="vx-ico sm" data-icon="chevronRight"></span></button>
+            </div>
+          </div>
           <div class="queue-scroll-list" id="music-queue-list"></div>
         </aside>
       </div>
@@ -213,6 +226,12 @@
           <span id="status-clock">--:--</span>
           <span id="status-battery" class="bat-pill"></span>
         </div>
+
+        <!-- ACTIVE SLEEP TIMER PILL -->
+        <div id="sleep-pill" class="mono"></div>
+
+        <!-- SUBTITLE GESTURE LIVE FEEDBACK PILL -->
+        <div id="sub-gesture-pill" class="mono"></div>
 
         <!-- ULTRA-MINIMAL FLOATING PiP OVERLAY (<5 CONTROLS!) -->
         <div id="pip-minimal-overlay">
@@ -231,7 +250,7 @@
 
         <!-- MULTI-SUBTITLE LAYER -->
         <div id="subtitle-layer">
-          <div id="subtitle-box" title="Drag vertically to move • Wheel to resize"></div>
+          <div id="subtitle-box" title="Drag anywhere to move • Pinch or Wheel to resize"></div>
         </div>
 
         <!-- TRANSPARENT 1x -> 5x SPEED DIAL -->
@@ -290,7 +309,7 @@
               <div class="seekbar-track">
                 <div class="seekbar-buffered" id="seek-buffered"></div>
                 <div class="seekbar-ab" id="seek-ab"></div>
-                <div class="seekbar-fill" id="seek-fill" style="width:0%"></div>
+                <div class="seekbar-fill" id="seek-fill"></div>
                 <div class="seekbar-thumb" id="seek-thumb" style="left:0%"></div>
               </div>
             </div>
@@ -335,7 +354,8 @@
             <button class="drawer-tab active" data-dtab="eq">EQ</button>
             <button class="drawer-tab" data-dtab="subs">Subs</button>
             <button class="drawer-tab" data-dtab="video">Video</button>
-            <button class="drawer-tab" data-dtab="hud">HUD & Clock</button>
+            <button class="drawer-tab" data-dtab="marks">Marks</button>
+            <button class="drawer-tab" data-dtab="hud">HUD &amp; Clock</button>
           </div>
           <div class="drawer-body" id="drawer-body"></div>
         </aside>
@@ -356,6 +376,16 @@
   <input type="file" id="web-sub-picker" accept=".srt,.vtt,.ass,.ssa,.smi,.sub,.sbv,.mpl,.txt" class="hidden" />
 
   <div id="modal-backdrop" class="modal-backdrop"><div id="modal-box" class="modal-box hard-3d"></div></div>
+  <div id="cmd-palette-backdrop" class="modal-backdrop">
+    <div id="cmd-palette-box" class="cmd-box hard-3d">
+      <div class="cmd-input-row">
+        <span class="vx-ico sm" data-icon="search" style="color:var(--accent-1)"></span>
+        <input id="cmd-palette-input" type="text" placeholder="Jump to video, music, folder, theme, repo, or action..." autocomplete="off" />
+        <span class="badge-chip mono" style="font-size:10px">ESC</span>
+      </div>
+      <div id="cmd-palette-results" class="cmd-results"></div>
+    </div>
+  </div>
   <div id="vx-tooltip"></div>
   <div id="toast-rack"></div>
 

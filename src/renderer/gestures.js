@@ -8,6 +8,7 @@ window.AetherisGestures = (() => {
   function attach(options) {
     const {
       surface, getVideo, isLocked, isMiniPiP, getSettings, getState,
+      isSubtitleGestureActive, onForwardSubtitlePointer,
       onTogglePlay, onDoubleTapCenter, onRevealEdgeHud, onSeekDelta, onSeekAbsolute,
       onVolumeChange, onBrightnessChange, onZoomChange, onPanChange,
       onHoldSpeedStart, onHoldSpeedChange, onHoldSpeedEnd,
@@ -47,6 +48,11 @@ window.AetherisGestures = (() => {
     surface.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (isLocked() || (isMiniPiP && isMiniPiP())) return;
+      // Coordinate with direct subtitle drag/pinch so a 2nd finger near captions resizes subtitles instead of zooming video!
+      if (isSubtitleGestureActive && isSubtitleGestureActive()) {
+        if (onForwardSubtitlePointer) onForwardSubtitlePointer('down', e);
+        return;
+      }
 
       activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activeTouches.size === 2) {
@@ -85,6 +91,10 @@ window.AetherisGestures = (() => {
 
     surface.addEventListener('pointermove', (e) => {
       if (isLocked() || (isMiniPiP && isMiniPiP())) return;
+      if (isSubtitleGestureActive && isSubtitleGestureActive()) {
+        if (onForwardSubtitlePointer) onForwardSubtitlePointer('move', e);
+        return;
+      }
 
       if (activeTouches.has(e.pointerId)) activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (mode === 'two-finger' && activeTouches.size === 2) {
@@ -111,7 +121,8 @@ window.AetherisGestures = (() => {
       }
 
       if (!pointerDown || e.pointerId !== pointerId) {
-        if (getZone(e.clientX, e.clientY) === 'edge') onActivity();
+        // Every movement over video re-exposes the title, orientation, subtitle & player controls briefly.
+        onActivity();
         return;
       }
 
@@ -172,6 +183,14 @@ window.AetherisGestures = (() => {
     });
 
     function finishPointer(e, canceled) {
+      if (isSubtitleGestureActive && isSubtitleGestureActive()) {
+        if (onForwardSubtitlePointer) onForwardSubtitlePointer(canceled ? 'cancel' : 'up', e);
+        activeTouches.delete(e.pointerId);
+        pointerDown = false;
+        mode = 'idle';
+        clearHoldTimer();
+        return;
+      }
       activeTouches.delete(e.pointerId);
       if (mode === 'edge') { mode = 'idle'; return; }
       if (mode === 'two-finger') { if (activeTouches.size < 2) mode = 'idle'; pointerDown = false; return; }

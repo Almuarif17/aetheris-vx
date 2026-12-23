@@ -1,4 +1,4 @@
-// Aetheris VX v2.3.0 — Ultra-Fast Commercial 3D Media & Sonic Core
+// Aetheris VX v2.5.0 — Flagship Responsive Media & Sonic Core
 (() => {
   const desktop = window.aetherisDesktop || null;
   const isDesktop = Boolean(desktop && desktop.isDesktop);
@@ -37,8 +37,10 @@
     openFolder:  { key: 'Ctrl+Shift+KeyO',  label: 'Add / Open PC Folder',        cat: 'App Commands' },
     closeApp:    { key: 'Ctrl+KeyW',        label: 'Close Stage / App',           cat: 'App Commands' },
     focusSearch: { key: 'Ctrl+KeyF',        label: 'Focus Library Search',        cat: 'App Commands' },
+    cmdPalette:  { key: 'Ctrl+KeyK',        label: 'Open Command Palette',        cat: 'App Commands' },
     openSettings:{ key: 'Ctrl+Comma',       label: 'Open Settings',               cat: 'App Commands' },
     openStream:  { key: 'Ctrl+KeyL',        label: 'Open Network Stream',         cat: 'App Commands' },
+    addBookmark: { key: 'Shift+KeyB',       label: 'Add Scene Bookmark',          cat: 'Playback' },
     playPause:   { key: 'Space',            label: 'Play / Pause',                cat: 'Playback' },
     seekBack:    { key: 'ArrowLeft',        label: 'Normal Seek Backward',        cat: 'Seeking' },
     seekFwd:     { key: 'ArrowRight',       label: 'Normal Seek Forward',         cat: 'Seeking' },
@@ -75,12 +77,15 @@
   }
 
   function makeSecCfg(viewMode = 'grid') {
-    return { viewMode, gridShape: 'curved', sortBy: 'name', sortOrder: 'asc', filter: 'all', previewMode: 'hover' };
+    return { viewMode, gridShape: 'curved', sortBy: 'name', sortOrder: 'asc', filter: 'all', previewMode: 'auto' };
   }
 
   const DEFAULT_STATE = {
+    schemaVersion: 28,
     theme: 'obsidian-forge',
     sidebarCollapsed: false,
+    sidebarAutoExpandOnHover: true,
+    musicQueueOpen: true,
     // Strictly isolated per-section view, shape, sort & preview config!
     sectionConfigs: {
       folders: makeSecCfg('grid'),
@@ -94,19 +99,24 @@
     detachedShape: 'curved', // rectangular | curved | rounded | circular
     folders: [],
     resumeMap: {},
+    bookmarks: {},           // itemId -> [{ id, time, note, createdAt }]
     playMetaMap: {},         // itemId -> { lastPlayed, count }
     watchedMap: {},
     sectionRecents: {},      // sectionKey -> [itemId1, itemId2, ...] (for Drop-Cap Spotlight!)
     lastPlayedVideo: null,
+    lastPlayedVideoPath: null,
     lastPlayedMusic: null,
+    lastPlayedMusicPath: null,
     lastPlayedByFolder: {},
+    githubRepoCache: null,
+    githubRepoCacheAt: 0,
     favorites: [],
     history: [],
     streamHistory: [
       { title: 'Big Buck Bunny (MP4 Sample)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
       { title: 'Sintel Trailer (MP4 Sample)', url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4' }
     ],
-    // Vault access gate + owner recovery (file obfuscation is not encryption).
+    // Vault access gate and owner recovery for the reversible .avxv privacy cloak (not cryptographic encryption).
     vaultAuth: { passHash: '', question: '', answerHash: '', recoveryKeyHash: '' },
     vaultEntries: {},        // itemId -> { originalName, originalExt, cloakedPath, originalFolder, kind, size }
     vaultIds: [],
@@ -123,10 +133,27 @@
       items: { decoder:true, speed:true, bgAudio:true, detach:true, pip:true, kidsLock:true, abLoop:true, screenshot:true, record:true, subNav:true, aspect:true, zoom:true, rotate:true }
     },
     statusOverlay: { showClock: true, showBattery: true, format24h: false, position: 'top-right', fontSize: 12, opacity: 72, offsetPx: 14 },
-    subStyle: { enabled:true, fontFamily:"'Segoe UI Variable','Inter',sans-serif", size:24, weight:700, color:'#ffffff', outlineColor:'#000000', outlineWidth:2, shadow:true, bgColor:'#040812', bgOpacity:0.58, align:'center', bottomPct:12, lineHeight:1.38, italic:false, offsetSec:0, speedFactor:1.0 },
+    subStyle: { enabled:true, fontFamily:"'Segoe UI Variable','Inter',sans-serif", size:24, weight:700, color:'#ffffff', secondaryColor:'#ffe066', outlineColor:'#000000', outlineWidth:2, shadow:true, bgColor:'#040812', bgOpacity:0.58, align:'center', bottomPct:12, posX:50, lineHeight:1.38, italic:false, offsetSec:0, speedFactor:1.0, advancedOpen:true, preset:'cinema' },
     kidsLockMode: 'corners',
     keybindings: Object.fromEntries(Object.entries(DEFAULT_KEYBINDINGS).map(([k, v]) => [k, v.key]))
   };
+
+  const SUB_PRESETS = {
+    cinema:  { label:'Cinema Crisp', color:'#ffffff', secondaryColor:'#ffe066', outlineColor:'#000000', outlineWidth:2, bgColor:'#040812', bgOpacity:0.58, shadow:true, weight:700, fontFamily:"'Segoe UI Variable','Inter',sans-serif" },
+    netflix: { label:'Streaming Classic', color:'#ffffff', secondaryColor:'#9be7ff', outlineColor:'#000000', outlineWidth:3, bgColor:'#000000', bgOpacity:0.0, shadow:true, weight:700, fontFamily:"'Inter',sans-serif" },
+    gold:    { label:'Gold Bold', color:'#ffe066', secondaryColor:'#ffffff', outlineColor:'#111111', outlineWidth:3, bgColor:'#000000', bgOpacity:0.42, shadow:true, weight:800, fontFamily:"'Space Grotesk',sans-serif" },
+    neon:    { label:'Neon Cyber', color:'#72f7ff', secondaryColor:'#f472ff', outlineColor:'#081020', outlineWidth:2, bgColor:'#050a18', bgOpacity:0.72, shadow:true, weight:700, fontFamily:"'JetBrains Mono',monospace" },
+    minimal: { label:'Minimal Clean', color:'#f5f7fb', secondaryColor:'#cbd5e1', outlineColor:'#000000', outlineWidth:1, bgColor:'#040812', bgOpacity:0.28, shadow:false, weight:500, fontFamily:"Georgia,serif" }
+  };
+
+  const DEFAULT_GITHUB_REPOS = [
+    { name:'aetheris-vx', html_url:'https://github.com/Almuarif17/aetheris-vx', description:'Next-Gen 3D Media & Sonic Engine for Windows 11 x64', language:'JavaScript', stargazers_count:0 },
+    { name:'ChronicTube', html_url:'https://github.com/Almuarif17/ChronicTube', description:'Cross-platform media application', language:'Dart', stargazers_count:0 },
+    { name:'geomancy', html_url:'https://github.com/Almuarif17/geomancy', description:'Python computational project', language:'Python', stargazers_count:0 },
+    { name:'social-protection-me-nigeria', html_url:'https://github.com/Almuarif17/social-protection-me-nigeria', description:'Independent M&E and budget tracking research notebooks', language:'Jupyter Notebook', stargazers_count:0 },
+    { name:'TS-ACADEMY-PROJECT-', html_url:'https://github.com/Almuarif17/TS-ACADEMY-PROJECT-', description:'Data science & analytics project notebooks', language:'Jupyter Notebook', stargazers_count:0 },
+    { name:'Microsoft-Office-2021', html_url:'https://github.com/Almuarif17/Microsoft-Office-2021', description:'Public repository', language:'Misc', stargazers_count:0 }
+  ];
 
   let appState = structuredClone(DEFAULT_STATE);
   let mediaLibrary = [];
@@ -143,6 +170,19 @@
   let codecStatus = { available: false, path: '' };
   let recordingAction = null;
   let updateState = { state: 'idle', message: 'Connected to Almuarif17/aetheris-vx Delta Feed.' };
+  let appVersionLabel = '2.5.0';
+  let latestRemoteRelease = null;
+  let githubRepoCache = null;
+  let githubRepoFetchPromise = null;
+  let suppressSidebarHoverUntilLeave = false;
+  let sidebarHoverEnterTimer = null, sidebarHoverLeaveTimer = null;
+  let isSubtitleGestureActive = false;
+  let forwardSubtitlePointer = null;
+  let lastSavedSec = -1;
+  let lastRenderedItems = [];
+  let renderedBatchCount = 0;
+  let chunkObserver = null;
+  const CHUNK_SIZE = 36;
 
   // Click-and-Hold Multi-Select State
   let selectedIds = new Set();
@@ -171,11 +211,34 @@
   const playerStage = $('player-stage'), musicStage = $('music-stage');
   const mainStage = $('main-stage'), subtitleBox = $('subtitle-box'), subtitleLayer = $('subtitle-layer');
   const playerDrawer = $('player-drawer');
+  let videoSeekTrackWidth = 0, musicSeekTrackWidth = 0;
+  const videoSeekTrack = $('seekbar')?.querySelector('.seekbar-track');
+  const musicSeekTrack = $('m-seekbar')?.querySelector('.seekbar-track');
+  if (window.ResizeObserver) {
+    const seekResizeObserver = new ResizeObserver(() => {
+      videoSeekTrackWidth = videoSeekTrack?.clientWidth || 0;
+      musicSeekTrackWidth = musicSeekTrack?.clientWidth || 0;
+    });
+    if (videoSeekTrack) seekResizeObserver.observe(videoSeekTrack);
+    if (musicSeekTrack) seekResizeObserver.observe(musicSeekTrack);
+  }
 
   if (isDesktop) document.body.classList.add('desktop-native');
-  else { $('brand-icon-img').src = '/assets/icon-256.png'; $('sidebar-icon-img').src = '/assets/icon-256.png'; $('env-badge').textContent = 'v2.3.0 • PREVIEW'; }
+  else { $('brand-icon-img').src = '/assets/icon-256.png'; $('sidebar-icon-img').src = '/assets/icon-256.png'; $('env-badge').textContent = `v${appVersionLabel} • PREVIEW`; }
   hydrateIcons(document);
   PRO.initTooltips();
+
+  // Open creator / repository links in the real system browser, never in an embedded app window.
+  window.__vxOpenExternal = (url) => {
+    if (isDesktop && desktop.openExternalUrl) return desktop.openExternalUrl(url);
+    return window.open(url, '_blank', 'noopener,noreferrer');
+  };
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-external-url]');
+    if (!a) return;
+    e.preventDefault();
+    window.__vxOpenExternal(a.getAttribute('data-external-url'));
+  });
 
   // ---- HELPERS ----
   function fmtTime(sec) { if (!isFinite(sec) || sec < 0) return '00:00'; const s = Math.floor(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60, p = n => String(n).padStart(2, '0'); return h > 0 ? `${h}:${p(m)}:${p(r)}` : `${p(m)}:${p(r)}`; }
@@ -201,8 +264,13 @@
       const prev = appState.sectionRecents[k] || [];
       appState.sectionRecents[k] = [item.id, ...prev.filter(x => x !== item.id)].slice(0, 6);
     }
-    const pm = appState.playMetaMap[item.id] || { count: 0, lastPlayed: 0 };
-    appState.playMetaMap[item.id] = { count: pm.count + 1, lastPlayed: Date.now() };
+    const pm = appState.playMetaMap[item.id] || { count: 0, lastPlayed: 0, lastCountedAt: 0 };
+    const now = Date.now();
+    appState.playMetaMap[item.id] = { count: pm.count + (now - (pm.lastCountedAt || 0) > 5000 ? 1 : 0), lastPlayed: now, lastCountedAt: now };
+    // Persist exact currently-playing episode/track as auto-next advances within a series.
+    if (item.kind === 'audio') appState.lastPlayedMusic = item.id;
+    else appState.lastPlayedVideo = item.id;
+    if (item.folder) appState.lastPlayedByFolder[item.folder] = item.id;
   }
 
   async function hashSecret(txt) {
@@ -212,29 +280,70 @@
     return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // ---- DETACHED FLOATING OVERLAY & SESSION RECORDER ----
+  // ---- INDEPENDENT DETACHED VIDEO OVERLAY (THE FLOATING CLIP KEEPS PLAYING WHILE THE MAIN APP OPENS OTHER MEDIA!) ----
+  let detachedSession = null;
+  let detachedLastSaveMs = 0;
   const detachedOverlay = PRO.createDetachedOverlay({
     videoEl,
     mainViewport: $('video-viewport'),
-    onDetached: () => {
+    onDetached: (state) => {
+      detachedSession = state || null;
       playerOpen = false;
+      // The overlay now owns an independent cloned media element; free the primary decoder for the next selected video.
+      videoEl.pause();
+      videoEl.removeAttribute('src');
+      videoEl.load();
       playerStage.classList.remove('open');
       document.body.classList.remove('stage-active');
-      toast('Detached floating overlay — browse freely!');
+      toast('Detached video keeps playing — browse and launch another item!');
       renderView();
     },
-    onReturned: () => {
-      playerOpen = true;
-      document.body.classList.add('stage-active');
-      playerStage.classList.add('open');
-      showHudTemporary();
+    onDetachedProgress: (state) => {
+      if (!state?.item) return;
+      detachedSession = state;
+      const now = Date.now();
+      if (now - detachedLastSaveMs < 15000) return;
+      detachedLastSaveMs = now;
+      const item = state.item;
+      appState.lastPlayedVideo = item.id;
+      appState.lastPlayedVideoPath = item.path || item.url || null;
+      if (item.folder) appState.lastPlayedByFolder[item.folder] = { id: item.id, path: item.path || item.url || '', time: state.currentTime || 0, updatedAt: now };
+      if (state.duration > 0) appState.resumeMap[item.id] = { time: state.currentTime, duration: state.duration };
+      persistState();
     },
-    onClosed: () => {
-      closeVideoPlayer(false);
+    onReturned: (state) => {
+      const snap = state || detachedSession;
+      detachedSession = null;
+      if (!snap?.item) { renderView(); return; }
+      const item = mediaLibrary.find(m => m.id === snap.item.id) || snap.item;
+      const queue = Array.isArray(snap.queue) && snap.queue.length ? snap.queue : [item];
+      openVideoPlayerWithItem(item, queue).then(() => {
+        const seekAndRestore = () => {
+          if (currentItem?.id !== item.id || !isFinite(videoEl.duration)) return;
+          videoEl.currentTime = Math.max(0, Math.min(videoEl.duration, snap.currentTime || 0));
+          if (snap.wasPlaying) videoEl.play().catch(() => {});
+          else videoEl.pause();
+        };
+        if (videoEl.readyState >= 1) seekAndRestore();
+        else videoEl.addEventListener('loadedmetadata', seekAndRestore, { once: true });
+      });
+    },
+    onClosed: (state) => {
+      const snap = state || detachedSession;
+      if (snap?.item && snap.duration > 0) {
+        appState.lastPlayedVideo = snap.item.id;
+        appState.lastPlayedVideoPath = snap.item.path || snap.item.url || null;
+        if (snap.item.folder) appState.lastPlayedByFolder[snap.item.folder] = { id: snap.item.id, path: snap.item.path || snap.item.url || '', time: snap.currentTime || 0, updatedAt: Date.now() };
+        appState.resumeMap[snap.item.id] = { time: snap.currentTime || 0, duration: snap.duration };
+        flushPersistState();
+      }
+      detachedSession = null;
+      // Do not close/pause a different video currently playing in the main stage!
+      if (!playerOpen && !musicStageOpen) renderView();
     }
   });
-  $('det-play-btn').onclick = () => toggleVideoPlay();
-  $('det-mute-btn').onclick = () => setVolume(pState.volume > 0 ? 0 : (pState.lastNonZeroVol || 100));
+  $('det-play-btn').onclick = () => detachedOverlay.togglePlayback();
+  $('det-mute-btn').onclick = () => detachedOverlay.toggleMute();
 
   const sessionRecorder = PRO.createRecorder({
     videoEl, isDesktop, desktop, toast,
@@ -362,7 +471,7 @@
   function updateSystemMediaSession(item, kind) {
     if (!('mediaSession' in navigator) || !item) return;
     try {
-      navigator.mediaSession.metadata = new MediaMetadata({ title: item.title || item.name, artist: item.artist || item.folderName || 'Aetheris VX', album: 'Aetheris VX v2.3', artwork: [{ src: item.thumbUrl || assetUrl('icon-256.png'), sizes:'256x256', type:'image/png' }] });
+      navigator.mediaSession.metadata = new MediaMetadata({ title: item.title || item.name, artist: item.artist || item.folderName || 'Aetheris VX', album: `Aetheris VX v${appVersionLabel}`, artwork: [{ src: item.thumbUrl || assetUrl('icon-256.png'), sizes:'256x256', type:'image/png' }] });
       navigator.mediaSession.setActionHandler('play', () => kind === 'audio' ? toggleMusicPlay(true) : toggleVideoPlay(true));
       navigator.mediaSession.setActionHandler('pause', () => kind === 'audio' ? toggleMusicPlay(false) : toggleVideoPlay(false));
       navigator.mediaSession.setActionHandler('previoustrack', () => kind === 'audio' ? playPrevMusic() : playPrevVideo());
@@ -381,13 +490,42 @@
     if ($('lib-zoom-pct')) $('lib-zoom-pct').textContent = `${z}%`;
     persistState();
   }
-  function applySidebarCollapsed() { $('sidebar').classList.toggle('collapsed', Boolean(appState.sidebarCollapsed)); }
+  function applySidebarCollapsed() {
+    const collapsed = Boolean(appState.sidebarCollapsed);
+    const slot = $('sidebar-slot');
+    const sb = $('sidebar');
+    if (slot) slot.classList.toggle('collapsed', collapsed);
+    sb.classList.toggle('collapsed', collapsed);
+    sb.classList.toggle('auto-expand', Boolean(appState.sidebarAutoExpandOnHover));
+    if (!collapsed || !appState.sidebarAutoExpandOnHover) {
+      clearTimeout(sidebarHoverEnterTimer);
+      clearTimeout(sidebarHoverLeaveTimer);
+      sb.classList.remove('hover-expanded');
+    }
+    const lbl = $('btn-toggle-sidebar')?.querySelector('.nav-label');
+    if (lbl) lbl.textContent = collapsed ? 'Expand Panel' : 'Collapse Panel';
+  }
+  function applyMusicQueueState() {
+    const open = appState.musicQueueOpen !== false;
+    $('music-queue-drawer')?.classList.toggle('collapsed', !open);
+    $('btn-music-queue-toggle')?.classList.toggle('active', open);
+  }
+  function applyVersionToUi(ver) {
+    if (ver) appVersionLabel = String(ver).replace(/^v/i, '');
+    document.title = `Aetheris VX v${appVersionLabel} — Next-Gen 3D Media & Sonic Engine`;
+    const badge = $('env-badge');
+    if (badge) badge.textContent = isDesktop ? `v${appVersionLabel} • WIN11 x64` : `v${appVersionLabel} • PREVIEW`;
+    const aboutVer = $('owner-app-ver');
+    if (aboutVer) aboutVer.textContent = `v${appVersionLabel}`;
+  }
 
   async function loadPersistedState() {
     let loaded = {};
     try { loaded = isDesktop ? ((await desktop.loadState()) || {}) : JSON.parse(localStorage.getItem('aetheris_vx_state_v23') || '{}'); } catch {}
+    const migrateLegacyPreviewMode = Number(loaded.schemaVersion || 0) < 27;
     appState = {
       ...structuredClone(DEFAULT_STATE), ...loaded,
+      schemaVersion: DEFAULT_STATE.schemaVersion,
       sectionConfigs: { ...DEFAULT_STATE.sectionConfigs, ...(loaded.sectionConfigs || {}) },
       cardFields: { ...DEFAULT_STATE.cardFields, ...(loaded.cardFields || {}) },
       vaultAuth: { ...DEFAULT_STATE.vaultAuth, ...(loaded.vaultAuth || {}) },
@@ -395,12 +533,21 @@
       hudConfig: { ...DEFAULT_STATE.hudConfig, ...(loaded.hudConfig || {}), items: { ...DEFAULT_STATE.hudConfig.items, ...(loaded.hudConfig?.items || {}) } },
       statusOverlay: { ...DEFAULT_STATE.statusOverlay, ...(loaded.statusOverlay || {}) },
       subStyle: { ...DEFAULT_STATE.subStyle, ...(loaded.subStyle || {}) },
+      bookmarks: (loaded.bookmarks && typeof loaded.bookmarks === 'object') ? loaded.bookmarks : {},
       keybindings: { ...DEFAULT_STATE.keybindings, ...(loaded.keybindings || {}) }
     };
+    if (migrateLegacyPreviewMode) {
+      for (const cfg of Object.values(appState.sectionConfigs)) if (cfg.previewMode === 'hover') cfg.previewMode = 'auto';
+    }
+    if (Array.isArray(appState.githubRepoCache) && appState.githubRepoCache.length) {
+      githubRepoCache = appState.githubRepoCache;
+    }
     if (!appState.updateFeedUrl) appState.updateFeedUrl = DEFAULT_STATE.updateFeedUrl;
+    if (window.innerWidth < 860 && typeof loaded.musicQueueOpen !== 'boolean') appState.musicQueueOpen = false;
     applyTheme(appState.theme, false);
     applyLibraryZoom(appState.libraryZoom);
     applySidebarCollapsed();
+    applyMusicQueueState();
     applyHudConfig();
     applyStatusOverlayStyle();
     AetherisAudio.setBands(appState.eqBands); AetherisAudio.setEqEnabled(appState.eqEnabled); AetherisAudio.setNightMode(appState.nightMode);
@@ -408,15 +555,76 @@
     $('btn-music-fade').textContent = appState.musicFade ? 'Fade: ON' : 'Fade: OFF';
     $('btn-music-fade').classList.toggle('active', appState.musicFade);
     applySubtitleStyle();
+    applyVersionToUi(appVersionLabel);
   }
 
   let saveDebounce = null;
+  function writeStateNow(sync = false) {
+    if (isDesktop) {
+      if (sync && desktop.saveStateSync) { try { desktop.saveStateSync(appState); return; } catch {} }
+      desktop.saveState(appState).catch(() => {});
+    } else {
+      try { localStorage.setItem('aetheris_vx_state_v23', JSON.stringify(appState)); } catch {}
+    }
+  }
   function persistState() {
     clearTimeout(saveDebounce);
-    saveDebounce = setTimeout(() => {
-      if (isDesktop) desktop.saveState(appState).catch(() => {});
-      else { try { localStorage.setItem('aetheris_vx_state_v23', JSON.stringify(appState)); } catch {} }
-    }, 500);
+    saveDebounce = setTimeout(() => writeStateNow(false), 350);
+  }
+  function flushPersistState() {
+    clearTimeout(saveDebounce);
+    saveDebounce = null;
+    if (currentItem && isFinite(videoEl.duration) && videoEl.currentTime > 1) {
+      appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration };
+      appState.lastPlayedVideo = currentItem.id;
+      appState.lastPlayedVideoPath = currentItem.path || currentItem.url || null;
+      if (currentItem.folder) {
+        appState.lastPlayedByFolder[currentItem.folder] = { id: currentItem.id, path: currentItem.path || currentItem.url || '', time: videoEl.currentTime, updatedAt: Date.now() };
+      }
+    }
+    writeStateNow(true);
+  }
+  window.addEventListener('beforeunload', flushPersistState);
+  window.addEventListener('pagehide', flushPersistState);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushPersistState(); });
+
+  // Helper: Resolve the exact last-played item in a folder (supports legacy string ID, object {id,path}, and global lastPlayedVideo fallback!)
+  function recordLastPlayed(item, timeSec = null) {
+    if (!item) return;
+    const ref = { id: item.id, path: item.path || item.url || '', time: timeSec !== null ? timeSec : (appState.resumeMap[item.id]?.time || 0), updatedAt: Date.now() };
+    if (item.kind === 'audio') {
+      appState.lastPlayedMusic = item.id;
+      appState.lastPlayedMusicPath = ref.path || null;
+    } else {
+      appState.lastPlayedVideo = item.id;
+      appState.lastPlayedVideoPath = ref.path || null;
+    }
+    if (item.folder) appState.lastPlayedByFolder[item.folder] = ref;
+  }
+  function resolveLastPlayedInList(items, folderPath = null) {
+    if (!items || !items.length) return null;
+    const entry = folderPath ? appState.lastPlayedByFolder?.[folderPath] : null;
+    if (entry) {
+      const targetId = typeof entry === 'string' ? entry : entry.id;
+      const targetPath = typeof entry === 'object' ? entry.path : '';
+      const found = items.find(m => m.id === targetId) || (targetPath ? items.find(m => (m.path && m.path === targetPath) || (m.url && m.url === targetPath)) : null);
+      if (found) return found;
+    }
+    if (appState.lastPlayedVideo) {
+      const g = items.find(m => m.id === appState.lastPlayedVideo || (appState.lastPlayedVideoPath && (m.path === appState.lastPlayedVideoPath || m.url === appState.lastPlayedVideoPath)));
+      if (g) return g;
+    }
+    if (appState.lastPlayedMusic) {
+      const gm = items.find(m => m.id === appState.lastPlayedMusic || (appState.lastPlayedMusicPath && (m.path === appState.lastPlayedMusicPath || m.url === appState.lastPlayedMusicPath)));
+      if (gm) return gm;
+    }
+    // Fallback to most recently played item in playMetaMap
+    let best = null, bestTs = 0;
+    for (const it of items) {
+      const ts = appState.playMetaMap?.[it.id]?.lastPlayed || 0;
+      if (ts > bestTs) { bestTs = ts; best = it; }
+    }
+    return best || items[0];
   }
 
   // ---- FAST COVER EXTRACTOR (NEVER RUNS DURING PLAYBACK!) ----
@@ -448,57 +656,160 @@
     v.onerror = () => { clearTimeout(t); done(); };
   }
 
-  // ---- SINGLE SHARED HOVER-PREVIEW VIDEO ELEMENT (ZERO GPU DECODER SLOT STARVATION!) ----
+  // ---- MULTI-PART LIVE MOTION PREVIEW ENGINE (HIGHLIGHT JUMPS 15% / 45% / 75% + HOVER PRIORITY!) ----
   const sharedPreviewVid = document.createElement('video');
   sharedPreviewVid.className = 'preview-vid';
   sharedPreviewVid.muted = true;
   sharedPreviewVid.playsInline = true;
-  sharedPreviewVid.preload = 'none';
+  sharedPreviewVid.preload = 'auto';
+  sharedPreviewVid.crossOrigin = 'anonymous';
   let activePreviewCard = null;
+  let previewModeCurrent = 'auto';
+  let visiblePreviewRatios = new Map();
+  let autoPreviewIndex = 0;
+  let autoPreviewTimer = null;
+  let previewIsHoverLocked = false;
+  let previewSegIdx = 0;
+  const PREVIEW_HIGHLIGHTS = [0.12, 0.45, 0.74];
 
   function releaseSharedPreview() {
-    if (activePreviewCard) {
-      activePreviewCard.classList.remove('previewing');
-      activePreviewCard = null;
-    }
+    clearTimeout(autoPreviewTimer);
+    if (activePreviewCard) activePreviewCard.classList.remove('previewing');
+    activePreviewCard = null;
+    previewIsHoverLocked = false;
     sharedPreviewVid.pause();
     sharedPreviewVid.ontimeupdate = null;
+    sharedPreviewVid.onloadedmetadata = null;
     sharedPreviewVid.removeAttribute('src');
-    sharedPreviewVid.load(); // Frees GPU NVDEC/QuickSync/VCN decoder & VRAM immediately!
+    sharedPreviewVid.load();
     if (sharedPreviewVid.parentNode) sharedPreviewVid.parentNode.removeChild(sharedPreviewVid);
+  }
+
+  function getAutoPreviewCandidates() {
+    return [...visiblePreviewRatios.entries()]
+      .filter(([card, ratio]) => ratio >= 0.25 && card.isConnected)
+      .sort((a, b) => b[1] - a[1])
+      .map(([card]) => card);
+  }
+
+  function playNextAutoPreview() {
+    if (previewModeCurrent !== 'auto' || previewIsHoverLocked || playerOpen || musicStageOpen || detachedOverlay.isActive() || selectedIds.size) return;
+    const candidates = getAutoPreviewCandidates();
+    if (!candidates.length) { releaseSharedPreview(); return; }
+    const target = candidates[autoPreviewIndex % candidates.length];
+    autoPreviewIndex = (autoPreviewIndex + 1) % Math.max(1, candidates.length);
+    startSharedPreviewOnCard(target, true);
+  }
+
+  function startSharedPreviewOnCard(card, autoCycle = false) {
+    if (playerOpen || musicStageOpen || detachedOverlay.isActive() || selectedIds.size) return;
+    const url = card.dataset.previewUrl;
+    if (!url || activePreviewCard === card) return;
+    const hoverFlag = !autoCycle;
+    releaseSharedPreview();
+    previewIsHoverLocked = hoverFlag;
+    const thumb = card.querySelector('.media-thumb');
+    if (!thumb) return;
+    activePreviewCard = card;
+    previewSegIdx = 0;
+    let segStart = 0;
+    const SEG_LEN = hoverFlag ? 2.8 : 2.2;
+    thumb.appendChild(sharedPreviewVid);
+    sharedPreviewVid.src = url;
+    const jumpToSegment = (idx) => {
+      const dur = isFinite(sharedPreviewVid.duration) ? sharedPreviewVid.duration : 0;
+      if (dur > 6) {
+        segStart = Math.max(0.2, Math.min(dur - 2, dur * PREVIEW_HIGHLIGHTS[idx % PREVIEW_HIGHLIGHTS.length]));
+        try { sharedPreviewVid.currentTime = segStart; } catch {}
+      } else {
+        segStart = 0;
+      }
+    };
+    sharedPreviewVid.onloadedmetadata = () => {
+      if (activePreviewCard !== card) return;
+      jumpToSegment(previewSegIdx);
+      sharedPreviewVid.play().then(() => { if (activePreviewCard === card) card.classList.add('previewing'); }).catch(() => {});
+    };
+    sharedPreviewVid.play().then(() => { if (activePreviewCard === card) card.classList.add('previewing'); }).catch(() => {});
+    sharedPreviewVid.ontimeupdate = () => {
+      if (activePreviewCard !== card) return;
+      if (sharedPreviewVid.currentTime - segStart >= SEG_LEN) {
+        previewSegIdx++;
+        if (previewSegIdx < PREVIEW_HIGHLIGHTS.length) {
+          jumpToSegment(previewSegIdx);
+        } else if (autoCycle && !previewIsHoverLocked && getAutoPreviewCandidates().length > 1) {
+          playNextAutoPreview();
+        } else {
+          previewSegIdx = 0;
+          jumpToSegment(0);
+        }
+      }
+    };
+    if (autoCycle) {
+      clearTimeout(autoPreviewTimer);
+      autoPreviewTimer = setTimeout(() => {
+        if (activePreviewCard === card && !previewIsHoverLocked && getAutoPreviewCandidates().length > 1) playNextAutoPreview();
+      }, 7200);
+    }
+  }
+
+  function observeNewPreviewCards(container) {
+    if (!previewObserver || previewModeCurrent !== 'auto') return;
+    container.querySelectorAll('.media-card[data-preview-url]').forEach(card => {
+      if (!card.dataset.previewObserved) {
+        card.dataset.previewObserved = '1';
+        previewObserver.observe(card);
+      }
+    });
   }
 
   function setupLiveGridPreviews(container, secCfg) {
     if (previewObserver) { previewObserver.disconnect(); previewObserver = null; }
+    clearTimeout(autoPreviewTimer);
+    visiblePreviewRatios.clear();
     releaseSharedPreview();
-    const mode = secCfg.previewMode || 'hover';
-    if (mode === 'static') return;
+    previewModeCurrent = secCfg.previewMode || 'auto';
+    const cards = container.querySelectorAll('.media-card[data-preview-url]');
+    if (previewModeCurrent === 'static') {
+      container.onpointerover = null; container.onpointerout = null; return;
+    }
 
-    const startCard = (c) => {
-      if (playerOpen || musicStageOpen || selectedIds.size) return;
-      const url = c.dataset.previewUrl;
-      if (!url || activePreviewCard === c) return;
-      releaseSharedPreview();
-      const thumb = c.querySelector('.media-thumb');
-      if (!thumb) return;
-      activePreviewCard = c;
-      thumb.appendChild(sharedPreviewVid);
-      sharedPreviewVid.src = url;
-      sharedPreviewVid.currentTime = 0;
-      sharedPreviewVid.play().then(() => { if (activePreviewCard === c) c.classList.add('previewing'); }).catch(() => {});
-      sharedPreviewVid.ontimeupdate = () => { if (sharedPreviewVid.currentTime >= 4.5) sharedPreviewVid.currentTime = 0; };
+    // ALWAYS allow hovering ANY card to instantly jump and preview highlights right on that episode!
+    container.onpointerover = e => {
+      const card = e.target.closest('.media-card[data-preview-url]');
+      if (card && card !== activePreviewCard) startSharedPreviewOnCard(card, false);
+    };
+    container.onpointerout = e => {
+      if (activePreviewCard && !activePreviewCard.contains(e.relatedTarget)) {
+        const wasHover = previewIsHoverLocked;
+        releaseSharedPreview();
+        if (previewModeCurrent === 'auto' && wasHover && getAutoPreviewCandidates().length) {
+          autoPreviewTimer = setTimeout(playNextAutoPreview, 250);
+        }
+      }
     };
 
-    // Single delegated pointerover/pointerout on container (0 per-card listeners!)
-    container.onpointerover = (e) => {
-      const c = e.target.closest('.media-card[data-preview-url]');
-      if (c && c !== activePreviewCard) startCard(c);
-    };
-    container.onpointerout = (e) => {
-      if (activePreviewCard && !activePreviewCard.contains(e.relatedTarget)) releaseSharedPreview();
-    };
+    if (previewModeCurrent === 'hover') return;
+
+    previewObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.25) visiblePreviewRatios.set(entry.target, entry.intersectionRatio);
+        else {
+          visiblePreviewRatios.delete(entry.target);
+          if (activePreviewCard === entry.target && !previewIsHoverLocked) releaseSharedPreview();
+        }
+      }
+      if (!activePreviewCard && !previewIsHoverLocked && getAutoPreviewCandidates().length) playNextAutoPreview();
+    }, { root: mainStage, threshold: [0, 0.25, 0.55, 0.9] });
+    cards.forEach(card => { card.dataset.previewObserved = '1'; previewObserver.observe(card); });
   }
-  function pauseAllGridPreviews() { releaseSharedPreview(); }
+
+  function pauseAllGridPreviews() {
+    clearTimeout(autoPreviewTimer);
+    if (previewObserver) { previewObserver.disconnect(); previewObserver = null; }
+    visiblePreviewRatios.clear();
+    releaseSharedPreview();
+  }
 
   // ---- NAVIGATION & BACKSPACE ----
   function navigateTo(view, folder = null, pushHist = true) {
@@ -574,16 +885,18 @@
     if (activeView === 'folders' && activeFolderFilter) {
       const folderItems = pub.filter(m => m.folder === activeFolderFilter && (!preferredKind || m.kind === preferredKind)).sort((a, b) => naturalCompare(a.name, b.name));
       if (!folderItems.length) return toast('No matching media in this folder');
-      const lastId = appState.lastPlayedByFolder[activeFolderFilter];
-      launchMediaItem(folderItems.find(m => m.id === lastId) || folderItems[0], folderItems);
+      const target = resolveLastPlayedInList(folderItems, activeFolderFilter) || folderItems[0];
+      launchMediaItem(target, folderItems);
       return;
     }
     const kind = preferredKind || (activeView === 'audio' ? 'audio' : 'video');
-    const pool = pub.filter(m => m.kind === kind);
-    const lastId = kind === 'audio' ? appState.lastPlayedMusic : appState.lastPlayedVideo;
-    const target = pool.find(m => m.id === lastId) || pool[0];
-    if (target) launchMediaItem(target, kind === 'audio' ? pool : pool.filter(x => x.folder === target.folder));
-    else toast(`No ${kind} available`);
+    const pool = pub.filter(m => m.kind === kind).sort((a, b) => naturalCompare(a.name, b.name));
+    if (!pool.length) return toast(`No ${kind} available`);
+    const target = resolveLastPlayedInList(pool) || pool[0];
+    if (target) {
+      const queue = kind === 'audio' ? pool : pool.filter(x => x.folder === target.folder).sort((a, b) => naturalCompare(a.name, b.name));
+      launchMediaItem(target, queue.length ? queue : pool);
+    }
   }
   $('fab-resume-video').onclick = () => fabPlayContext('video');
   $('fab-resume-music').onclick = () => fabPlayContext('audio');
@@ -598,7 +911,7 @@
     fabPlayContext('video');
   };
 
-  // ---- .AVXV VAULT ENGINE (HEADER OBFUSCATION / RESTORE / APP ACCESS GATE / OWNER RECOVERY) ----
+  // ---- .AVXV PRIVACY-CLOAK VAULT (reversible header obfuscation; explicitly not encryption) ----
   async function cloakItemsToVault(items) {
     if (!appState.vaultAuth.passHash) {
       toast('Set up your Vault Password first!');
@@ -647,10 +960,10 @@
     const box = $('modal-box');
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <strong class="display-font" style="color:var(--accent-1)">🔒 Protected .AVXV Vault File</strong>
+        <strong class="display-font" style="color:var(--accent-1)">🔒 .AVXV Privacy Cloak File</strong>
         <button class="vx-btn sm sq" id="av-cancel">${ico('close','sm')}</button>
       </div>
-      <p style="font-size:12.5px;color:var(--text-dim);margin:0 0 12px">Enter your Vault Password to open this file in Aetheris VX. .AVXV uses reversible header obfuscation, not cryptographic encryption; do not use it to protect sensitive data.</p>
+      <p style="font-size:12.5px;color:var(--text-dim);margin:0 0 12px">This file uses reversible header obfuscation—not cryptographic encryption. Enter your app Vault password to open it. Do not store sensitive or confidential files here.</p>
       <input class="recessed-input" id="av-pass" type="password" placeholder="Enter Vault Password..." style="width:100%;margin-bottom:12px" />
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="vx-btn primary sm" id="av-unlock">Unlock &amp; Play</button>
@@ -677,8 +990,10 @@
   async function initLibrary() {
     mediaLibrary = [];
     if (isDesktop) {
-      const ver = await desktop.getAppVersion();
-      $('env-badge').textContent = `v${ver} • WIN11 x64`;
+      const meta = desktop.getAppMeta ? await desktop.getAppMeta() : null;
+      const ver = meta?.version || await desktop.getAppVersion();
+      applyVersionToUi(ver);
+      if (meta?.feedUrl && !appState.updateFeedUrl) appState.updateFeedUrl = meta.feedUrl;
       codecStatus = await desktop.probeCodecStatus(appState.customCodecPath);
       desktop.onUpdateStatus(p => { updateState = p; toast(p.message, 3200); if (activeView === 'settings' && activeSettingsTab === 'updates') renderView(); });
       const drives = await desktop.getSystemDrives();
@@ -712,6 +1027,9 @@
         { id: 'demo-Midnight_Plasma_Pulse.mp3', name: 'Midnight_Plasma_Pulse.mp3', title: 'Midnight Plasma Pulse', artist: 'Aetheris Sonic Core', album: 'Obsidian Sessions', url: '/demo/Midnight_Plasma_Pulse.mp3', folder: 'Aetheris Sonic Sessions', folderName: 'Aetheris Sonic Sessions', ext: 'MP3', kind: 'audio', size: 866000, mtime: Date.now(), duration: 36, resolution: 'MP3 192k', isDemo: true },
         { id: 'demo-Astral_Prism_Drift.mp3', name: 'Astral_Prism_Drift.mp3', title: 'Astral Prism Drift', artist: 'Aetheris Sonic Core', album: 'Obsidian Sessions', url: '/demo/Astral_Prism_Drift.mp3', folder: 'Aetheris Sonic Sessions', folderName: 'Aetheris Sonic Sessions', ext: 'MP3', kind: 'audio', size: 770000, mtime: Date.now() - 1000, duration: 32, resolution: 'MP3 192k', isDemo: true }
       );
+      fetch('/api/app-meta').then(r => r.json()).then(meta => {
+        if (meta?.version) applyVersionToUi(meta.version);
+      }).catch(() => {});
       fetch('/api/exe-info').then(r => r.json()).then(info => {
         if (info?.exists) { $('installer-card').classList.remove('hidden'); $('exe-meta-text').textContent = `v${info.version} (${fmtSize(info.size)})`; $('exe-download-link').href = info.downloadUrl; $('exe-download-link').download = info.name; }
       }).catch(() => {});
@@ -768,20 +1086,17 @@
 
   function launchMediaItem(item, queue = []) {
     if (!item) return;
-    recordRecentOpen(item);
-    if (item.folder) appState.lastPlayedByFolder[item.folder] = item.id;
     if (item.kind === 'audio') {
-      appState.lastPlayedMusic = item.id;
+      recordLastPlayed(item);
       const q = queue.length ? queue.filter(x => x.kind === 'audio') : getVisibleMedia(false).filter(x => x.kind === 'audio');
       openMusicWithItem(item, q.length ? q : [item]);
     } else {
-      appState.lastPlayedVideo = item.id;
+      recordLastPlayed(item);
       if (!musicEl.paused) AetherisAudio.fadeOut(musicEl, 0.3);
-      if (detachedOverlay.isActive()) detachedOverlay.restoreToMain();
       const fq = queue.length ? queue.filter(x => x.kind === 'video') : mediaLibrary.filter(x => x.folder === item.folder && x.kind === 'video').sort((a, b) => naturalCompare(a.name, b.name));
       openVideoPlayerWithItem(item, fq.length ? fq : [item]);
     }
-    persistState();
+    flushPersistState();
   }
 
   function getVisibleMedia(includeVault = false) { return mediaLibrary.filter(m => includeVault ? appState.vaultIds.includes(m.id) : !appState.vaultIds.includes(m.id)); }
@@ -889,7 +1204,7 @@
       <div class="setting-row"><span class="setting-label">Live Preview (This Section)</span>
         <select class="recessed-select" id="ss-prev">
           <option value="hover" ${sc.previewMode==='hover'?'selected':''}>Hover Live Preview (Fastest)</option>
-          <option value="auto" ${sc.previewMode==='auto'?'selected':''}>Auto-Play Visible (Max 2)</option>
+          <option value="auto" ${sc.previewMode==='auto'?'selected':''}>Auto-Play Visible (One Shared Decoder)</option>
           <option value="static" ${sc.previewMode==='static'?'selected':''}>Static Cover Only</option>
         </select>
       </div>
@@ -936,7 +1251,103 @@
     return `<div class="dropcap-section"><div class="dropcap-label">Last Opened Spotlight</div><div class="dropcap-row">${cards}</div><div class="dropcap-divider"></div></div>`;
   }
 
-  // ---- SELECTION ACTION BAR (SINGLE = FULL INFO | MULTI = COMBINED SIZE + BATCH ACTIONS!) ----
+  async function openShareModal(items) {
+    if (!items || !items.length) return toast('Select at least one file to share');
+    beginVideoHalt('modal');
+    const box = $('modal-box');
+    const canNativeShare = typeof navigator.share === 'function';
+    box.innerHTML = PRO.buildShareModalHtml(items, { fmtSize, esc, ico, isDesktop, canNativeShare });
+    $('modal-backdrop').classList.add('open');
+
+    const closeModal = () => { $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); };
+    const paths = items.map(m => m.path || m.url || m.name).filter(Boolean);
+    const summaryText = items.map(m => {
+      const r = appState.resumeMap[m.id];
+      return `${m.title} (${m.ext || m.kind.toUpperCase()}${m.size ? ', ' + fmtSize(m.size) : ''}${r?.duration ? ', ' + fmtTime(r.duration) : ''})\n${m.path || m.url || m.name}`;
+    }).join('\n\n');
+
+    $('sh-close').onclick = closeModal;
+    $('sh-native')?.addEventListener('click', async () => {
+      try {
+        await navigator.share({ title: items.length === 1 ? items[0].title : `${items.length} media files`, text: summaryText });
+        toast('Shared via system sheet');
+      } catch {}
+    });
+    $('sh-copy-file')?.addEventListener('click', async () => {
+      const realPaths = items.map(m => m.path).filter(p => p && !items.find(x => x.path === p)?.isDemo);
+      try {
+        if (isDesktop && realPaths.length && desktop.copyFileObjects) {
+          const res = await desktop.copyFileObjects(realPaths);
+          toast(res?.mode === 'file-drop' ? `Copied ${realPaths.length} file(s) — paste straight into WhatsApp / Explorer!` : 'File path(s) copied to clipboard');
+        } else {
+          await navigator.clipboard.writeText(items.map(x => x.name).join('\n'));
+          toast('File name(s) copied to clipboard');
+        }
+      } catch { toast('Clipboard copy failed'); }
+    });
+    $('sh-copy-path')?.addEventListener('click', async () => {
+      try {
+        if (isDesktop && desktop.copyPaths) await desktop.copyPaths(paths);
+        else await navigator.clipboard.writeText(paths.join('\n'));
+        toast(`${paths.length} location path(s) copied`);
+      } catch { toast('Could not copy path'); }
+    });
+    $('sh-copy-meta')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(summaryText);
+        toast('File summary copied to clipboard');
+      } catch { toast('Could not copy summary'); }
+    });
+    $('sh-email')?.addEventListener('click', () => {
+      const subj = encodeURIComponent(items.length === 1 ? `Media File: ${items[0].title}` : `${items.length} Media Files from Aetheris VX`);
+      const body = encodeURIComponent(summaryText);
+      const url = `mailto:?subject=${subj}&body=${body}`;
+      if (isDesktop && desktop.openExternalUrl) desktop.openExternalUrl(url);
+      else window.open(url, '_blank');
+      toast('Opening email draft...');
+    });
+    $('sh-explorer')?.addEventListener('click', () => {
+      const firstReal = items.find(m => m.path && !m.isDemo);
+      if (firstReal && isDesktop) desktop.revealInExplorer(firstReal.path);
+    });
+    $('sh-download')?.addEventListener('click', () => {
+      if (items.length === 1 && items[0].url) {
+        const a = document.createElement('a'); a.href = items[0].url; a.download = items[0].name; a.click();
+        toast(`Downloading ${items[0].name}`);
+      } else {
+        const blob = new Blob([summaryText], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = `aetheris-share-list-${Date.now()}.txt`; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        toast('Exported selection manifest (.txt)');
+      }
+    });
+    $('sh-qr')?.addEventListener('click', async () => {
+      const qrArea = $('sh-qr-area');
+      if (!isDesktop) {
+        qrArea.innerHTML = `<div class="panel-card" style="padding:12px;text-align:center"><div style="font-size:12px;color:var(--text-dim)">Wi-Fi QR Beam runs a local transfer server inside the Windows 11 desktop app. In preview mode, use <strong>Copy Summary</strong>, <strong>System Share</strong>, or <strong>Download</strong> above.</div></div>`;
+        return;
+      }
+      qrArea.innerHTML = `<div class="panel-card" style="padding:12px;text-align:center;font-size:12px;color:var(--accent-1)">Starting local Wi-Fi Beam...</div>`;
+      try {
+        const realPaths = items.map(m => m.path).filter(Boolean);
+        const info = await desktop.startLanShare({ targetFolder: items[0].folder, sharedFiles: realPaths });
+        const qrSvg = window.AetherisQR?.renderSvg ? window.AetherisQR.renderSvg(info.url, 168) : '';
+        qrArea.innerHTML = `<div class="panel-card" style="padding:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center">
+          <div style="background:#fff;padding:8px;border-radius:12px">${qrSvg}</div>
+          <div style="min-width:190px;flex:1">
+            <div style="font-size:12px;font-weight:800;color:var(--accent-1)">Scan on phone or another PC</div>
+            <div class="mono" style="font-size:12px;margin:4px 0;word-break:break-all">${esc(info.url)}</div>
+            <div style="font-size:11px;color:var(--text-dim)">Direct download ready for ${realPaths.length} selected file(s).</div>
+            <button class="vx-btn sm" id="sh-qr-stop" style="margin-top:8px">Stop Wi-Fi Server</button>
+          </div>
+        </div>`;
+        $('sh-qr-stop')?.addEventListener('click', async () => { await desktop.stopLanShare(); qrArea.innerHTML = ''; toast('Wi-Fi Beam stopped'); });
+      } catch (e) { qrArea.innerHTML = `<div style="font-size:12px;color:#ff4769">Failed to start Wi-Fi Beam: ${esc(e.message)}</div>`; }
+    });
+  }
+
+  // ---- SELECTION ACTION BAR (SINGLE = FULL INFO | MULTI = COMBINED SIZE + SHARE / SEND!) ----
   function renderSelectionBar(totalCount, inVaultView = false) {
     if (!selectedIds.size) return `<div id="selection-bar"></div>`;
     const selItems = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean);
@@ -951,6 +1362,7 @@
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
         <button class="vx-btn primary sm" id="sel-play" data-tip="Play Selected">${ico('play','sm')} Play</button>
         ${single ? `<button class="vx-btn sm" id="sel-info" data-tip="Extensive File Info">${ico('info','sm')} Info</button>` : ''}
+        <button class="vx-btn sm" id="sel-share" data-tip="Open Share & Send options">${ico('share','sm')} Share / Send</button>
         <button class="vx-btn sm" id="sel-copy" data-tip="Copy to Folder">${ico('copy','sm')} Copy</button>
         <button class="vx-btn sm" id="sel-cut" data-tip="Cut / Move to Folder">${ico('cut','sm')} Cut</button>
         <button class="vx-btn sm" id="sel-vault" data-tip="${inVaultView ? 'Restore from Vault' : 'Protect in .avxv Vault'}">${ico(inVaultView ? 'unlock' : 'lock','sm')} ${inVaultView ? 'Restore' : 'Vault'}</button>
@@ -959,11 +1371,6 @@
       </div>
     </div>`;
   }
-
-  let lastRenderedItems = [];
-  let renderedBatchCount = 0;
-  let chunkObserver = null;
-  const CHUNK_SIZE = 36;
 
   function buildSingleCardHtml(item, cf) {
     const res = appState.resumeMap[item.id];
@@ -1058,52 +1465,199 @@
     </div>`;
   }
 
-  // ---- ABOUT OWNER WITH FLOATING 3D CONCAVE PRESSED-IN / FLIP HOODIE MEDALLION ON RIGHT! ----
+  // ---- ABOUT OWNER WITH LEFT-MOUNTED 3D TILTING MEDALLION, AUTO-SYNC VERSION & LIVE GITHUB REPOS ----
   function renderAboutOwnerView() {
     syncSmartFab([]);
+    const cacheTs = appState.githubRepoCacheAt ? new Date(appState.githubRepoCacheAt).toLocaleString() : '';
     mainStage.innerHTML = `
-      <div class="stage-header"><div class="stage-title-wrap"><h1>About Owner &amp; Creator</h1><p>Click the floating 3D portrait medallion on the right to flip it!</p></div></div>
-      <div class="panel-card hard-3d" style="display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between">
-        <div style="flex:1;min-width:270px">
+      <div class="stage-header"><div class="stage-title-wrap"><h1>About Owner &amp; Creator</h1><p>Hover any edge of the 3D portrait on the left to tilt toward flipping — click to flip between portrait &amp; hoodie.</p></div></div>
+      <div class="panel-card hard-3d owner-hero-layout">
+        <div class="owner-hero-media">
+          <div class="owner-medallion-stage" id="owner-medallion" data-tip="Hover sides/top to tilt • Click to flip">
+            <div class="owner-medallion-inner">
+              <div class="medallion-face medallion-front"><img src="${assetUrl('owner-front.webp')}" alt="Usman Almuarif Mashood" /></div>
+              <div class="medallion-face medallion-back"><img src="${assetUrl('owner-hoodie.webp')}" alt="Hoodie back-view" /></div>
+            </div>
+          </div>
+          <div class="chip-row" style="justify-content:center">
+            <span class="badge-chip mono" id="owner-app-ver" style="border-color:var(--accent-1);color:var(--accent-1)">v${esc(appVersionLabel)}</span>
+            <span class="badge-chip mono" id="owner-release-sync">Checking release...</span>
+          </div>
+        </div>
+        <div class="owner-hero-bio">
           <div class="mono" style="font-size:11px;font-weight:700;color:var(--accent-1);letter-spacing:0.14em">CREATOR • POLICY RESEARCHER • PRODUCT ARCHITECT</div>
           <h2 style="margin:5px 0 8px;font-size:26px">Usman Almuarif Mashood <span class="mono" style="font-size:13px;color:var(--text-dim)">(@Almuarif17)</span></h2>
           <p style="margin:0;font-size:13.5px;color:var(--text-dim);line-height:1.68">
-            Currently serving at the <strong>Centre for Social Justice (CSJ)</strong> — specializing in <strong>Policy Research, Independent Monitoring &amp; Evaluation (M&amp;E) Reviews, Public Finance &amp; Budget Tracking, and Sectoral Expenditure Analysis</strong>.
+            Currently serving at the <strong>Centre for Social Justice (CSJ)</strong> — specializing in <strong>Policy Research, Independent Monitoring &amp; Evaluation Reviews, Public Finance &amp; Budget Tracking, and Sectoral Expenditure Analysis</strong>.
             Holds a <strong>B.Sc. in Public Administration</strong> from <strong>Ahmadu Bello University, Zaria</strong> (Second Class Upper, CGPA 4.06 / 5.0).
             Driven by a deep love for tech and intuitive human-centered UX — including originating the Smart File Sort &amp; Preview workflow adopted into Aetheris VX.
           </p>
-        </div>
-
-        <!-- FLOATING 3D CONCAVE PRESSED-IN PORTRAIT MEDALLION (RIGHT SIDE • CLICK TO FLIP TO HOODIE BACK VIEW!) -->
-        <div class="owner-medallion-stage" id="owner-medallion" data-tip="Click to Flip 3D Medallion (Front Portrait ↔ Back Hoodie)">
-          <div class="owner-medallion-inner">
-            <div class="medallion-face medallion-front">
-              <img src="${assetUrl('owner-front.webp')}" alt="Usman Almuarif Mashood" />
-            </div>
-            <div class="medallion-face medallion-back">
-              <img src="${assetUrl('owner-hoodie.webp')}" alt="Usman Back Hoodie View" />
-            </div>
+          <div class="chip-row" style="margin-top:12px">
+            <a class="vx-btn sm primary" href="https://github.com/Almuarif17" data-external-url="https://github.com/Almuarif17">${ico('external','sm')} GitHub Profile</a>
+            <a class="vx-btn sm" href="https://linkedin.com/in/almuarifusman" data-external-url="https://linkedin.com/in/almuarifusman">${ico('external','sm')} LinkedIn</a>
+            <a class="vx-btn sm" href="mailto:usmanmashoodalmuarif@gmail.com" data-external-url="mailto:usmanmashoodalmuarif@gmail.com">${ico('mail','sm')} Email</a>
+            <a class="vx-btn sm" href="https://github.com/Almuarif17/aetheris-vx/releases" data-external-url="https://github.com/Almuarif17/aetheris-vx/releases">${ico('download','sm')} Releases</a>
           </div>
         </div>
       </div>
 
       <div class="panel-grid-2">
         <div class="panel-card hard-3d">
-          <h3 style="margin:0 0 10px;font-size:15px;color:var(--accent-1)">Open Research &amp; Software</h3>
-          <div class="setting-row"><div><div class="setting-label">Aetheris VX (Win11 x64)</div><div class="setting-desc">Next-Gen 3D Video &amp; Sonic Engine with MX gestures, .avxv Vault &amp; Delta Updates</div></div><span class="badge-chip mono">v2.3.0</span></div>
-          <div class="setting-row"><div><div class="setting-label">Social Protection M&amp;E, Nigeria</div><div class="setting-desc">Independent M&amp;E reviews &amp; reproducible Python/R data pipelines (NASSP-HUP, AGILE, NHGSFP, N-Power, CCT)</div></div><span class="badge-chip mono">GitHub</span></div>
-          <div class="setting-row"><div><div class="setting-label">Computable Geomancy Library</div><div class="setting-desc">Verified rules engine &amp; 1,098 provenanced passages open dataset</div></div><span class="badge-chip mono">Python</span></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <h3 style="margin:0;font-size:15px;color:var(--accent-1)">Public Repositories <span id="repo-sync-status" class="mono" style="font-size:10px;color:var(--text-dim);font-weight:600">${cacheTs ? `Cached ${esc(cacheTs)}` : 'Syncing from GitHub...'}</span></h3>
+            <button class="vx-btn sm" id="btn-sync-repos" data-tip="Refresh live repository list from GitHub">${ico('refresh','sm')} Sync Now</button>
+          </div>
+          <input class="recessed-input" id="owner-repo-filter" placeholder="Filter repositories..." style="width:100%;margin-bottom:9px;font-size:12px" />
+          <div id="owner-repo-list" style="display:flex;flex-direction:column;gap:7px;max-height:360px;overflow-y:auto;padding-right:4px">
+            <div class="queue-row"><span class="live-dot"></span><span style="font-size:12px;color:var(--text-dim)">Loading public repositories...</span></div>
+          </div>
         </div>
         <div class="panel-card hard-3d">
-          <h3 style="margin:0 0 10px;font-size:15px;color:var(--accent-1)">Connect</h3>
-          <div class="setting-row"><span class="setting-label">GitHub</span><span class="mono" style="font-size:12px;color:var(--accent-1)">github.com/Almuarif17</span></div>
-          <div class="setting-row"><span class="setting-label">LinkedIn</span><span class="mono" style="font-size:12px;color:var(--accent-1)">linkedin.com/in/almuarifusman</span></div>
-          <div class="setting-row"><span class="setting-label">Email</span><span class="mono" style="font-size:12px;color:var(--accent-1)">usmanmashoodalmuarif@gmail.com</span></div>
+          <h3 style="margin:0 0 10px;font-size:15px;color:var(--accent-1)">Profile &amp; Organization</h3>
+          <div class="setting-row"><span class="setting-label">App Version</span><span class="mono" id="owner-ver-detail" style="font-size:12px;color:var(--accent-1);font-weight:700">v${esc(appVersionLabel)} (synced from package.json)</span></div>
+          <div class="setting-row"><span class="setting-label">GitHub</span><a href="https://github.com/Almuarif17" data-external-url="https://github.com/Almuarif17" class="mono" style="font-size:12px;color:var(--accent-1)">github.com/Almuarif17 ↗</a></div>
+          <div class="setting-row"><span class="setting-label">LinkedIn</span><a href="https://linkedin.com/in/almuarifusman" data-external-url="https://linkedin.com/in/almuarifusman" class="mono" style="font-size:12px;color:var(--accent-1)">linkedin.com/in/almuarifusman ↗</a></div>
+          <div class="setting-row"><span class="setting-label">Email</span><a href="mailto:usmanmashoodalmuarif@gmail.com" data-external-url="mailto:usmanmashoodalmuarif@gmail.com" class="mono" style="font-size:12px;color:var(--accent-1)">usmanmashoodalmuarif@gmail.com</a></div>
           <div class="setting-row"><span class="setting-label">Organization</span><span style="font-size:12.5px;color:var(--text-dim)">Centre for Social Justice (CSJ)</span></div>
+          <div class="setting-row"><span class="setting-label">Research Work</span><a href="https://github.com/Almuarif17/social-protection-me-nigeria" data-external-url="https://github.com/Almuarif17/social-protection-me-nigeria" class="mono" style="font-size:11.5px;color:var(--accent-1)">M&amp;E • Budget Tracking ↗</a></div>
         </div>
       </div>`;
 
-    $('owner-medallion').onclick = () => $('owner-medallion').classList.toggle('flipped');
+    // Instant directional 3D tilt: hovering Left tilts Left, Right tilts Right, Top tilts Top (upside down preview!), Click flips 180°.
+    const med = $('owner-medallion');
+    let flipped = false;
+    med.addEventListener('pointerenter', () => med.classList.add('tilting'));
+    med.addEventListener('pointermove', e => {
+      const r = med.getBoundingClientRect();
+      const px = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+      const py = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
+      const ry = (px - 0.5) * 72;   // Left edge -> -36deg, Right edge -> +36deg
+      const rx = (0.5 - py) * 68;   // Top edge -> +34deg (tilts toward upside down!), Bottom -> -34deg
+      med.style.setProperty('--tilt-y', `${ry.toFixed(1)}deg`);
+      med.style.setProperty('--tilt-x', `${rx.toFixed(1)}deg`);
+      med.style.setProperty('--glare-x', `${(px * 100).toFixed(0)}%`);
+      med.style.setProperty('--glare-y', `${(py * 100).toFixed(0)}%`);
+    });
+    med.addEventListener('pointerleave', () => {
+      med.classList.remove('tilting');
+      med.style.setProperty('--tilt-x', '0deg');
+      med.style.setProperty('--tilt-y', '0deg');
+      med.style.setProperty('--glare-x', '34%');
+      med.style.setProperty('--glare-y', '26%');
+    });
+    med.addEventListener('click', () => {
+      flipped = !flipped;
+      med.classList.remove('tilting');
+      med.classList.toggle('flipped', flipped);
+    });
+
+    // Live Latest Release Check (auto-sync badge!)
+    const drawReleaseBadge = (tag) => {
+      const el = $('owner-release-sync');
+      if (!el) return;
+      if (!tag) { el.textContent = 'Live Release: Repo Ready'; return; }
+      const clean = String(tag).replace(/^v/i, '');
+      el.textContent = clean === appVersionLabel ? `Latest on GitHub: v${clean} ✓` : `GitHub Latest: v${clean}`;
+      el.style.color = clean === appVersionLabel ? 'var(--ok, #10f5a0)' : 'var(--accent-1)';
+    };
+    if (latestRemoteRelease !== null) drawReleaseBadge(latestRemoteRelease);
+    else {
+      fetch('https://api.github.com/repos/Almuarif17/aetheris-vx/releases/latest', { headers: { Accept:'application/vnd.github+json' } })
+        .then(r => r.ok ? r.json() : null)
+        .then(data => { latestRemoteRelease = data?.tag_name || ''; drawReleaseBadge(latestRemoteRelease); })
+        .catch(() => { drawReleaseBadge(''); });
+    }
+
+    // Live GitHub Repo Auto-Sync (NO 20-repo cap, persisted cache, instant refresh button, clickable links!)
+    let currentRepos = Array.isArray(githubRepoCache) && githubRepoCache.length ? githubRepoCache : DEFAULT_GITHUB_REPOS;
+    const drawRepos = (repos, labelText = '') => {
+      const host = $('owner-repo-list'); if (!host) return;
+      const q = ($('owner-repo-filter')?.value || '').trim().toLowerCase();
+      const filtered = repos.filter(r => !q || String(r.name || '').toLowerCase().includes(q) || String(r.description || '').toLowerCase().includes(q) || String(r.language || '').toLowerCase().includes(q));
+      const st = $('repo-sync-status');
+      if (st && labelText) st.textContent = labelText;
+      host.innerHTML = filtered.map(repo => {
+        const url = repo.html_url || `https://github.com/Almuarif17/${repo.name}`;
+        return `<a class="repo-card-link" href="${esc(url)}" data-external-url="${esc(url)}" rel="noopener noreferrer">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="min-width:0;flex:1">
+              <div style="font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ico('bolt','sm')} ${esc(repo.name)} ${ico('external','sm')}</div>
+              <div style="font-size:11px;color:var(--text-dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(repo.description || 'Public GitHub repository')} • ${esc(repo.language || 'Code')}</div>
+            </div>
+            <span class="mono" style="font-size:10.5px;color:var(--accent-1);flex-shrink:0">★ ${repo.stargazers_count || 0}</span>
+          </div>
+        </a>`;
+      }).join('') || '<div style="font-size:12px;color:var(--text-dim);padding:10px">No matching repositories.</div>';
+    };
+
+    const syncReposFromGitHub = (force = false) => {
+      if (!force && githubRepoFetchPromise) return githubRepoFetchPromise;
+      const st = $('repo-sync-status'); if (st) st.textContent = 'Syncing live GitHub...';
+      githubRepoFetchPromise = fetch('https://api.github.com/users/Almuarif17/repos?per_page=100&sort=pushed', { headers: { Accept:'application/vnd.github+json' }, cache: 'no-store' })
+        .then(r => { if (!r.ok) throw new Error(`GitHub HTTP ${r.status}`); return r.json(); })
+        .then(repos => {
+          const clean = Array.isArray(repos) ? repos.filter(r => !r.private) : [];
+          githubRepoCache = clean;
+          currentRepos = clean;
+          appState.githubRepoCache = clean;
+          appState.githubRepoCacheAt = Date.now();
+          persistState();
+          drawRepos(clean, `${clean.length} repos • Live GitHub`);
+          return clean;
+        })
+        .catch(() => {
+          drawRepos(currentRepos, `${currentRepos.length} repos • Cached/Offline`);
+          githubRepoFetchPromise = null;
+        });
+      return githubRepoFetchPromise;
+    };
+
+    drawRepos(currentRepos, githubRepoCache ? `${currentRepos.length} repos • Cached` : 'Syncing from GitHub...');
+    $('owner-repo-filter')?.addEventListener('input', () => drawRepos(currentRepos));
+    $('btn-sync-repos')?.addEventListener('click', () => { syncReposFromGitHub(true); toast('Syncing GitHub repositories...'); });
+    if (!githubRepoCache || (Date.now() - (appState.githubRepoCacheAt || 0)) > 10 * 60 * 1000) {
+      syncReposFromGitHub(false);
+    }
+  }
+
+  // ---- SMART CONTINUE WATCHING BANNER (MANDATORY SMART UPGRADE) ----
+  function renderContinueBanner(pool) {
+    const vids = pool.filter(m => m.kind === 'video');
+    if (!vids.length) return '';
+    const last = resolveLastPlayedInList(vids);
+    if (!last || (!appState.playMetaMap?.[last.id]?.lastPlayed && !appState.resumeMap?.[last.id]?.time)) return '';
+    const res = appState.resumeMap[last.id];
+    const pct = (res && res.duration > 0) ? Math.min(100, Math.round((res.time / res.duration) * 100)) : 0;
+    const rem = (res && res.duration > res.time) ? `${fmtTime(res.duration - res.time)} left` : '';
+    const folderVids = vids.filter(x => x.folder === last.folder).sort((a, b) => naturalCompare(a.name, b.name));
+    const idx = folderVids.findIndex(x => x.id === last.id);
+    const nextItem = idx >= 0 && idx < folderVids.length - 1 ? folderVids[idx + 1] : null;
+    return `<div class="continue-banner">
+      <div class="continue-banner-left">
+        <div class="continue-banner-icon">${ico('play','lg')}</div>
+        <div style="min-width:0;flex:1">
+          <div class="mono" style="font-size:10px;font-weight:800;letter-spacing:0.12em;color:var(--accent-1)">CONTINUE WATCHING${res?.time > 2 ? ` • ${fmtTime(res.time)}` : ''}${rem ? ` (${rem})` : ''}</div>
+          <div style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px">${esc(last.title)}</div>
+          <div style="font-size:11.5px;color:var(--text-dim)">${esc(last.folderName || '')}</div>
+          ${pct > 0 ? `<div class="continue-progress"><div style="width:${pct}%"></div></div>` : ''}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${nextItem ? `<button class="vx-btn sm" id="cw-next" data-tip="${esc(nextItem.title)}">${ico('next','sm')} Next Ep</button>` : ''}
+        <button class="vx-btn primary sm" id="cw-resume">${ico('play','sm')} Resume</button>
+      </div>
+    </div>`;
+  }
+  function bindContinueBanner(pool) {
+    const vids = pool.filter(m => m.kind === 'video');
+    if (!vids.length) return;
+    const last = resolveLastPlayedInList(vids);
+    if (!last) return;
+    const folderVids = vids.filter(x => x.folder === last.folder).sort((a, b) => naturalCompare(a.name, b.name));
+    $('cw-resume')?.addEventListener('click', () => launchMediaItem(last, folderVids.length ? folderVids : vids));
+    const idx = folderVids.findIndex(x => x.id === last.id);
+    const nextItem = idx >= 0 && idx < folderVids.length - 1 ? folderVids[idx + 1] : null;
+    $('cw-next')?.addEventListener('click', () => nextItem && launchMediaItem(nextItem, folderVids));
   }
 
   // ---- MAIN VIEW ROUTER ----
@@ -1125,20 +1679,41 @@
       if (activeFolderFilter && folderMap.has(activeFolderFilter)) {
         const f = folderMap.get(activeFolderFilter);
         const sorted = [...f.items].sort((a, b) => naturalCompare(a.name, b.name));
+        const resumeItem = resolveLastPlayedInList(sorted, f.path) || sorted[0];
+        const isResumingLater = resumeItem && sorted[0] && resumeItem.id !== sorted[0].id;
         syncSmartFab(sorted);
-        mainStage.innerHTML = renderToolbar(esc(f.name), `${sorted.length} item(s) • Click & Hold any file to Select / Copy / Cut / Info`, `<button class="vx-btn sm" id="btn-back-folders">${ico('back','sm')} Folders</button><button class="vx-btn primary sm" id="btn-play-folder-all">${ico('play','sm')} Play All</button>`) + renderMediaCards(sorted, false, true);
+        const extraBtns = `<button class="vx-btn sm" id="btn-back-folders">${ico('back','sm')} Folders</button>`
+          + (isResumingLater ? `<button class="vx-btn sm" id="btn-play-folder-ep1">${ico('prev','sm')} From Start</button>` : '')
+          + `<button class="vx-btn primary sm" id="btn-play-folder-all">${ico('play','sm')} ${isResumingLater ? 'Resume ' + esc(resumeItem.title.slice(0, 18)) : 'Play All'}</button>`;
+        mainStage.innerHTML = renderToolbar(esc(f.name), `${sorted.length} item(s) • Click & Hold any file to Select, Share / Send, Copy / Cut or Info`, extraBtns) + renderMediaCards(sorted, false, true);
         $('btn-back-folders').onclick = () => { activeFolderFilter = null; selectedIds.clear(); renderView(); };
-        $('btn-play-folder-all').onclick = () => sorted[0] && launchMediaItem(sorted[0], sorted);
+        $('btn-play-folder-all').onclick = () => resumeItem && launchMediaItem(resumeItem, sorted);
+        $('btn-play-folder-ep1')?.addEventListener('click', () => sorted[0] && launchMediaItem(sorted[0], sorted));
         bindCommonLibraryEvents(sorted, false);
         return;
       }
 
       activeFolderFilter = null;
       syncSmartFab(pub);
-      const folderCards = [...folderMap.values()].map(f => `<div class="folder-card hard-3d" data-open-folder="${esc(f.path)}"><div class="folder-3d-icon">${ico('folder','lg')}</div><div style="min-width:0;flex:1"><div style="font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</div><div class="mono" style="font-size:11px;color:var(--text-dim);margin-top:3px">${f.items.length} item${f.items.length===1?'':'s'}</div></div><button class="vx-btn sm sq primary" data-play-folder="${esc(f.path)}" data-tip="Play All in Folder" onclick="event.stopPropagation()">${ico('play','sm')}</button></div>`).join('');
-      mainStage.innerHTML = renderToolbar('Media Folders', 'Click & Hold any file for Selection Bar, Copy/Cut Split & Extensive Info', addBtn) + (folderCards ? `<div class="folder-grid">${folderCards}</div>` : '') + renderMediaCards(pub, false, true);
+      const folderCards = [...folderMap.values()].map(f => {
+        const sortedF = [...f.items].sort((a, b) => naturalCompare(a.name, b.name));
+        const lastInF = resolveLastPlayedInList(sortedF, f.path);
+        const hasHistory = lastInF && (appState.lastPlayedByFolder?.[f.path] || appState.playMetaMap?.[lastInF.id]?.lastPlayed);
+        const resumeTip = hasHistory ? `Resume: ${lastInF.title}` : `Play ${f.name}`;
+        const resumeBadge = hasHistory ? `<div style="font-size:10.5px;color:var(--accent-1);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">▶ ${esc(lastInF.title)}</div>` : '';
+        return `<div class="folder-card hard-3d" data-open-folder="${esc(f.path)}"><div class="folder-3d-icon">${ico('folder','lg')}</div><div style="min-width:0;flex:1"><div style="font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</div><div class="mono" style="font-size:11px;color:var(--text-dim);margin-top:3px">${f.items.length} item${f.items.length===1?'':'s'}</div>${resumeBadge}</div><button class="vx-btn sm sq primary" data-play-folder="${esc(f.path)}" data-tip="${esc(resumeTip)}" onclick="event.stopPropagation()">${ico('play','sm')}</button></div>`;
+      }).join('');
+      mainStage.innerHTML = renderToolbar('Media Folders', 'Click & Hold any file for Selection Bar, Share / Send, Copy/Cut Split & Extensive Info', addBtn) + renderContinueBanner(pub) + (folderCards ? `<div class="folder-grid">${folderCards}</div>` : '') + renderMediaCards(pub, false, true);
+      bindContinueBanner(pub);
       mainStage.querySelectorAll('[data-open-folder]').forEach(el => el.onclick = () => navigateTo('folders', el.dataset.openFolder, true));
-      mainStage.querySelectorAll('[data-play-folder]').forEach(btn => btn.onclick = () => { const f = folderMap.get(btn.dataset.playFolder); if (f?.items.length) { const s = [...f.items].sort((a, b) => naturalCompare(a.name, b.name)); launchMediaItem(s[0], s); } });
+      mainStage.querySelectorAll('[data-play-folder]').forEach(btn => btn.onclick = () => {
+        const f = folderMap.get(btn.dataset.playFolder);
+        if (f?.items.length) {
+          const s = [...f.items].sort((a, b) => naturalCompare(a.name, b.name));
+          const target = resolveLastPlayedInList(s, f.path) || s[0];
+          launchMediaItem(target, s);
+        }
+      });
       bindCommonLibraryEvents(pub, false);
       return;
     }
@@ -1146,7 +1721,8 @@
     if (activeView === 'videos') {
       const vids = getVisibleMedia(false).filter(m => m.kind === 'video');
       syncSmartFab(vids);
-      mainStage.innerHTML = renderToolbar('All Videos', `${vids.length} video(s) • Click & Hold any video to Select, Copy, Cut or View Extensive Info`) + renderMediaCards(vids, false, true);
+      mainStage.innerHTML = renderToolbar('All Videos', `${vids.length} video(s) • Click & Hold any video to Select, Share / Send, Copy, Cut or Info`) + renderContinueBanner(vids) + renderMediaCards(vids, false, true);
+      bindContinueBanner(vids);
       bindCommonLibraryEvents(vids, false); return;
     }
 
@@ -1199,7 +1775,7 @@
       syncSmartFab([]);
       const genKey = () => 'AETH-' + Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 6).toUpperCase()).join('-');
       const recoveryKey = genKey();
-      mainStage.innerHTML = `<div class="stage-header"><div class="stage-title-wrap"><h1>🔒 Set Up .AVXV Privacy Vault</h1><p>Vault files are renamed and their first 64 KB is obfuscated on disk. This is not cryptographic encryption and does not securely protect sensitive files.</p></div></div>
+      mainStage.innerHTML = `<div class="stage-header"><div class="stage-title-wrap"><h1>🔒 Setup Privacy Cloak Vault (.AVXV)</h1><p><strong>Privacy warning:</strong> .AVXV applies reversible header obfuscation, not cryptographic encryption. It discourages casual previews, but is not suitable for sensitive/confidential files.</p></div></div>
         <div class="panel-card hard-3d" style="max-width:520px;margin:14px auto">
           <div class="setting-row"><div style="flex:1"><div class="setting-label">1. Create Vault Password / PIN</div><input class="recessed-input" id="vs-pass" type="password" placeholder="Enter password or PIN (min 4 chars)" style="width:100%;margin-top:6px"/></div></div>
           <div class="setting-row"><div style="flex:1"><div class="setting-label">2. Owner Security Question (For Password Recovery)</div>
@@ -1212,7 +1788,7 @@
           </div></div>
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
             <button class="vx-btn sm" id="vs-dl-key">⬇ Save Recovery Key .TXT</button>
-            <button class="vx-btn primary" id="vs-save">Create Privacy Vault</button>
+            <button class="vx-btn primary" id="vs-save">Create Privacy Cloak Vault</button>
           </div>
         </div>`;
       $('vs-dl-key').onclick = () => {
@@ -1224,17 +1800,17 @@
         if (p.length < 4) return toast('Password must be at least 4 characters');
         if (!q || !a) return toast('Enter a Security Question & Answer for owner recovery');
         appState.vaultAuth = { passHash: await hashSecret(p), question: q, answerHash: await hashSecret(a), recoveryKeyHash: await hashSecret(recoveryKey) };
-        persistState(); vaultUnlocked = true; toast('Privacy Vault ready (obfuscation only)'); renderView();
+        persistState(); vaultUnlocked = true; toast('Privacy Cloak Vault Ready'); renderView();
       };
       return;
     }
 
     if (!vaultUnlocked) {
       syncSmartFab([]);
-      mainStage.innerHTML = `<div class="stage-header"><div class="stage-title-wrap"><h1>🔒 Privacy Vault (.AVXV)</h1><p>Enter your Vault password to preview hidden files. File contents are obfuscated, not cryptographically encrypted.</p></div></div>
+      mainStage.innerHTML = `<div class="stage-header"><div class="stage-title-wrap"><h1>🔒 Privacy Vault (.AVXV)</h1><p>Enter your Vault password to decrypt &amp; preview hidden files</p></div></div>
         <div class="panel-card hard-3d" style="max-width:420px;margin:24px auto;text-align:center">
           <div style="color:var(--accent-1);margin-bottom:8px">${ico('shield','lg')}</div>
-          <h2 style="margin:0 0 12px;font-size:18px">Unlock Privacy Vault</h2>
+          <h2 style="margin:0 0 12px;font-size:18px">Unlock Privacy Cloak Vault</h2>
           <input class="recessed-input" id="vl-pass" type="password" placeholder="Enter Vault Password..." style="width:100%;margin-bottom:12px" />
           <div style="display:flex;gap:8px;justify-content:center">
             <button class="vx-btn primary" id="vl-go" style="flex:1">Unlock Vault</button>
@@ -1344,7 +1920,7 @@
   function renderSettingsView() {
     recordingAction = null;
     const tabs = [
-      { id:'appearance', label:'18 Themes Gallery', icon:'grid' },
+      { id:'appearance', label:`${TH.LIST.length} Themes Gallery`, icon:'grid' },
       { id:'hud',        label:'HUD, Overlay & Clock', icon:'clock' },
       { id:'keys',       label:'Keyboard & Ctrl Keys', icon:'keyboard' },
       { id:'gestures',   label:'Seeking & Gestures', icon:'sliders' },
@@ -1356,7 +1932,11 @@
 
     if (activeSettingsTab === 'appearance') {
       const tiles = TH.LIST.map(t => `<div class="theme-tile ${appState.theme===t.id?'active':''}" data-pick-theme="${t.id}" data-tip="${esc(t.desc)}"><div class="theme-tile-swatch" style="background:${t.swatch}"></div><div class="theme-tile-name">${esc(t.name)}</div></div>`).join('');
-      bodyHtml = `<div class="panel-card hard-3d"><h3 style="margin:0 0 4px;font-size:15px;color:var(--accent-1)">App Theme Gallery (${TH.LIST.length} Themes)</h3><p style="margin:0;font-size:12px;color:var(--text-dim)">Flagship Light / Dark / AMOLED / Adaptive modes + 14 sculpted single &amp; dual-tone color themes</p><div class="theme-gallery-grid">${tiles}</div></div>`;
+      bodyHtml = `<div class="panel-card hard-3d"><h3 style="margin:0 0 4px;font-size:15px;color:var(--accent-1)">App Theme Gallery (${TH.LIST.length} Themes)</h3><p style="margin:0;font-size:12px;color:var(--text-dim)">Flagship Light / Dark / AMOLED / Adaptive modes + 14 sculpted single &amp; dual-tone color themes</p><div class="theme-gallery-grid">${tiles}</div></div>
+        <div class="panel-card hard-3d">
+          <div class="setting-row"><div><div class="setting-label">Collapsible Library Sidebar</div><div class="setting-desc">Click the top sidebar panel icon to collapse to a 64px icon rail and reclaim library space.</div></div><button class="vx-btn sm" id="set-side-toggle">${appState.sidebarCollapsed ? 'Expand Now' : 'Collapse Now'}</button></div>
+          <div class="setting-row"><div><div class="setting-label">Auto-Expand Sidebar on Hover</div><div class="setting-desc">When collapsed, hover the icon rail to temporarily reveal navigation labels.</div></div><input type="checkbox" id="set-side-hover" ${appState.sidebarAutoExpandOnHover ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--accent-1)"/></div>
+        </div>`;
     } else if (activeSettingsTab === 'hud') {
       bodyHtml = `<div class="panel-card hard-3d">${buildHudAndClockControlsHtml('s')}</div>`;
     } else if (activeSettingsTab === 'keys') {
@@ -1399,9 +1979,11 @@
         <div style="display:flex;gap:8px">${updateState.state==='available'?`<button class="vx-btn primary sm" id="btn-dl-update">Download Patch</button>`:''}${updateState.state==='downloaded'?`<button class="vx-btn primary sm" id="btn-install-update">Restart &amp; Install</button>`:''}</div></div></div>`;
     }
 
-    mainStage.innerHTML = `<div class="stage-header"><div class="stage-title-wrap"><h1>Settings Studio</h1><p>18 Themes, HUD, Floating Overlay, Hotkeys &amp; Delta Updates</p></div></div>` + tabBar + bodyHtml;
+    mainStage.innerHTML = `<div class="stage-header"><div class="stage-title-wrap"><h1>Settings Studio</h1><p>${TH.LIST.length} Themes, Hover Sidebar, HUD, Overlay, Hotkeys &amp; Delta Updates</p></div></div>` + tabBar + bodyHtml;
     mainStage.querySelectorAll('[data-stab]').forEach(b => b.onclick = () => { activeSettingsTab = b.dataset.stab; renderSettingsView(); });
     mainStage.querySelectorAll('[data-pick-theme]').forEach(c => c.onclick = () => applyTheme(c.dataset.pickTheme, true));
+    $('set-side-toggle')?.addEventListener('click', () => { appState.sidebarCollapsed = !appState.sidebarCollapsed; applySidebarCollapsed(); persistState(); renderSettingsView(); });
+    $('set-side-hover')?.addEventListener('change', e => { appState.sidebarAutoExpandOnHover = e.target.checked; applySidebarCollapsed(); persistState(); });
     if (activeSettingsTab === 'hud') bindHudAndClockControls(mainStage, 's');
     mainStage.querySelectorAll('[data-bind-action]').forEach(b => b.onclick = () => { recordingAction = b.dataset.bindAction; b.classList.add('recording'); b.textContent = 'PRESS COMBO...'; });
     $('btn-reset-keys')?.addEventListener('click', () => { appState.keybindings = Object.fromEntries(Object.entries(DEFAULT_KEYBINDINGS).map(([k,v])=>[k,v.key])); persistState(); renderSettingsView(); });
@@ -1453,6 +2035,7 @@
       });
       $('sel-play')?.addEventListener('click', () => { const items = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean); selectedIds.clear(); if (items[0]) launchMediaItem(items[0], items); });
       $('sel-info')?.addEventListener('click', () => { const id = [...selectedIds][0]; const it = mediaLibrary.find(m => m.id === id); if (it) showFileInfoModal(it); });
+      $('sel-share')?.addEventListener('click', () => openShareModal([...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean)));
       $('sel-copy')?.addEventListener('click', () => openTransferSplit('copy'));
       $('sel-cut')?.addEventListener('click', () => openTransferSplit('cut'));
       $('sel-vault')?.addEventListener('click', () => { const items = [...selectedIds].map(id => mediaLibrary.find(m => m.id === id)).filter(Boolean); inVaultView ? restoreItemsFromVault(items) : cloakItemsToVault(items); });
@@ -1473,11 +2056,12 @@
     // Event Delegation on #active-media-grid (1 single listener instead of 1,000+!) + Progressive Chunk Loader
     const gridEl = $('active-media-grid');
     if (gridEl) {
-      let holdT = null, held = false, holdCard = null;
+      let holdT = null, held = false, holdCard = null, holdX = 0, holdY = 0;
       gridEl.addEventListener('pointerdown', e => {
         const card = e.target.closest('.media-card[data-play-id]');
         if (!card || e.button !== 0) return;
-        held = false; holdCard = card;
+        held = false; holdCard = card; holdX = e.clientX; holdY = e.clientY;
+        clearTimeout(holdT);
         holdT = setTimeout(() => {
           held = true;
           const id = holdCard.dataset.playId;
@@ -1486,8 +2070,10 @@
           refreshSelectionBarInPlace();
         }, 380);
       });
-      const cancelHold = () => clearTimeout(holdT);
+      const cancelHold = () => { clearTimeout(holdT); holdT = null; };
+      gridEl.addEventListener('pointermove', e => { if (holdT && Math.hypot(e.clientX - holdX, e.clientY - holdY) > 10) cancelHold(); });
       gridEl.addEventListener('pointerup', cancelHold);
+      gridEl.addEventListener('pointercancel', cancelHold);
       gridEl.addEventListener('pointerleave', cancelHold);
       gridEl.addEventListener('click', e => {
         const card = e.target.closest('.media-card[data-play-id]');
@@ -1512,6 +2098,8 @@
           const nextSlice = lastRenderedItems.slice(renderedBatchCount, renderedBatchCount + CHUNK_SIZE);
           renderedBatchCount += nextSlice.length;
           gridEl.insertAdjacentHTML('beforeend', nextSlice.map(it => buildSingleCardHtml(it, appState.cardFields)).join(''));
+          // Incrementally observe new cards without killing any currently active highlight preview!
+          observeNewPreviewCards(gridEl);
           if (renderedBatchCount >= lastRenderedItems.length) { sentinel.remove(); chunkObserver.disconnect(); }
         }, { root: mainStage, rootMargin: '240px' });
         chunkObserver.observe(sentinel);
@@ -1523,25 +2111,70 @@
 
   mainStage.addEventListener('wheel', e => { if ((e.ctrlKey || e.metaKey) && !playerOpen && !musicStageOpen) { e.preventDefault(); applyLibraryZoom(appState.libraryZoom + (e.deltaY < 0 ? 10 : -10)); } }, { passive: false });
 
+  async function probeBrowserMediaMetadata(item) {
+    if (!item || (!item.url && !item.previewUrl && !item.path)) return null;
+    let src = item.url || item.previewUrl || '';
+    try { if (isDesktop && item.path) src = await desktop.getStreamUrl(item.path, 'HW'); } catch {}
+    if (!src) return null;
+    return new Promise(resolve => {
+      const media = document.createElement(item.kind === 'audio' ? 'audio' : 'video');
+      media.preload = 'metadata'; media.muted = true;
+      const done = value => { media.removeAttribute('src'); try { media.load(); } catch {} resolve(value); };
+      const timer = setTimeout(() => done(null), 2600);
+      media.onloadedmetadata = () => {
+        clearTimeout(timer);
+        done({ duration:Number(media.duration)||0, width:Number(media.videoWidth)||0, height:Number(media.videoHeight)||0 });
+      };
+      media.onerror = () => { clearTimeout(timer); done(null); };
+      media.src = src;
+    });
+  }
+
   function showFileInfoModal(item) {
     beginVideoHalt('modal');
     const box = $('modal-box');
-    const subCnt = (appState.videoSubStore[item.id]?.tracks?.length) || (currentItem?.id === item.id ? pState.subTracks.length : 0);
-    box.innerHTML = PRO.buildExtensiveInfoHtml(item, {
-      resume: appState.resumeMap[item.id],
-      playMeta: appState.playMetaMap[item.id],
-      fmtTime, fmtSize, esc, ico, isDesktop, videoEl: currentItem?.id === item.id ? videoEl : null, activeSubCount: subCnt
-    });
+    let probe = null;
+
+    const renderDetails = () => {
+      if (!$('modal-backdrop').classList.contains('open')) return;
+      box.dataset.infoItemId = item.id;
+      const subCnt = (appState.videoSubStore[item.id]?.tracks?.length) || (currentItem?.id === item.id ? pState.subTracks.length : 0);
+      box.innerHTML = PRO.buildExtensiveInfoHtml(item, {
+        resume: appState.resumeMap[item.id], playMeta: appState.playMetaMap[item.id], probe,
+        fmtTime, fmtSize, esc, ico, isDesktop, videoEl: currentItem?.id === item.id ? videoEl : null, activeSubCount: subCnt
+      });
+      $('m-close').onclick = () => { $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); };
+      $('m-play').onclick = () => { $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); launchMediaItem(item, []); };
+      $('m-share')?.addEventListener('click', () => openShareModal([item]));
+      $('m-reveal')?.addEventListener('click', () => desktop.revealInExplorer(item.path));
+      $('m-rename')?.addEventListener('click', async () => {
+        const next = prompt('Rename file:', item.name);
+        if (next && next !== item.name) {
+          try { const np = await desktop.renameFile(item.path, next); item.path = np; item.name = next; item.title = next.replace(/\.[^.]+$/,''); $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); renderView(); toast('Renamed'); } catch (e) { toast(e.message); }
+        }
+      });
+    };
+
+    // Open instantly with filesystem/basic fields; FFprobe fills codec/resolution/duration asynchronously.
     $('modal-backdrop').classList.add('open');
-    $('m-close').onclick = () => { $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); };
-    $('m-play').onclick = () => { $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); launchMediaItem(item, []); };
-    $('m-reveal')?.addEventListener('click', () => desktop.revealInExplorer(item.path));
-    $('m-rename')?.addEventListener('click', async () => {
-      const next = prompt('Rename file:', item.name);
-      if (next && next !== item.name) {
-        try { const np = await desktop.renameFile(item.path, next); item.path = np; item.name = next; item.title = next.replace(/\.[^.]+$/,''); $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); renderView(); toast('Renamed'); } catch (e) { toast(e.message); }
-      }
-    });
+    renderDetails();
+    if (isDesktop && item.path && desktop.probeMediaFile) {
+      desktop.probeMediaFile(item.path).then(async result => {
+        if (!$('modal-backdrop').classList.contains('open') || box.dataset.infoItemId !== item.id) return;
+        probe = result || {};
+        if (item.kind === 'video' && (!probe.duration || !probe.width)) {
+          const browserMeta = await probeBrowserMediaMetadata(item);
+          if (browserMeta) probe = { ...probe, ...browserMeta };
+        }
+        if (!$('modal-backdrop').classList.contains('open') || box.dataset.infoItemId !== item.id) return;
+        renderDetails();
+      }).catch(() => {});
+    } else if (item.url || item.previewUrl) {
+      probeBrowserMediaMetadata(item).then(result => {
+        if (!result || !$('modal-backdrop').classList.contains('open') || box.dataset.infoItemId !== item.id) return;
+        probe = result; renderDetails();
+      }).catch(() => {});
+    }
   }
 
   // ---- PERSISTENT 3D SONIC MUSIC ENGINE ----
@@ -1549,29 +2182,55 @@
     if (playerOpen) closeVideoPlayer(false);
     pauseAllGridPreviews();
     currentMusicItem = item; musicQueue = queue.length ? queue : [item]; musicIndex = Math.max(0, musicQueue.findIndex(q => q.id === item.id));
-    appState.watchedMap[item.id] = true; appState.history = [item.id, ...appState.history.filter(x => x !== item.id)].slice(0, 30); persistState();
+    recordRecentOpen(item);
+    recordLastPlayed(item);
+    appState.watchedMap[item.id] = true; appState.history = [item.id, ...appState.history.filter(x => x !== item.id)].slice(0, 30); flushPersistState();
     let srcUrl = item.url || item.previewUrl || '';
     if (isDesktop && item.path) srcUrl = await desktop.getStreamUrl(item.path, 'HW') + (item.isVaultCloaked ? `&ext=${item.ext}` : '');
-    const go = () => { musicEl.src = srcUrl; AetherisAudio.init(musicEl); AetherisAudio.setVolumePercent(pState.volume, musicEl); appState.musicFade ? AetherisAudio.fadeIn(musicEl, appState.musicFadeSec || 1) : musicEl.play().catch(()=>{}); updateMusicUi(); updateSystemMediaSession(item, 'audio'); };
-    if (!musicEl.paused && appState.musicFade) AetherisAudio.fadeOut(musicEl, 0.35, go); else go();
+    const go = () => { musicEl.src = srcUrl; AetherisAudio.init(musicEl); AetherisAudio.setVolumePercent(pState.volume, musicEl); appState.musicFade ? AetherisAudio.fadeIn(musicEl, appState.musicFadeSec || 0.7) : musicEl.play().catch(()=>{}); updateMusicUi(true); updateSystemMediaSession(item, 'audio'); };
+    if (!musicEl.paused && appState.musicFade) AetherisAudio.fadeOut(musicEl, 0.25, go); else go();
     musicStageOpen = true; document.body.classList.add('stage-active'); musicStage.classList.add('open'); $('bg-audio-bar').classList.remove('visible');
+    applyMusicQueueState();
     renderMusicQueue(); AetherisAudio.startRadialVisualizer($('music-radial-canvas'), getThemeAccentPair, () => !musicEl.paused);
   }
   function closeMusicStage() { musicStageOpen = false; musicStage.classList.remove('open'); if (!playerOpen) document.body.classList.remove('stage-active'); AetherisAudio.stopVisualizer(); if (currentMusicItem && !musicEl.paused) { $('bg-audio-title').textContent = currentMusicItem.title; $('bg-audio-bar').classList.add('visible'); } renderView(); }
-  function toggleMusicPlay(force = null) { if (!musicEl.src) return; const play = force !== null ? force : musicEl.paused; if (play) { if (!videoEl.paused) videoEl.pause(); appState.musicFade ? AetherisAudio.fadeIn(musicEl, appState.musicFadeSec || 0.9) : musicEl.play().catch(()=>{}); } else { appState.musicFade ? AetherisAudio.fadeOut(musicEl, 0.55, updateMusicUi) : musicEl.pause(); } setTimeout(updateMusicUi, 60); }
+  function toggleMusicPlay(force = null) {
+    if (!musicEl.src) return;
+    const play = force !== null ? force : musicEl.paused;
+    updateMusicUi(play); // Immediate visual feedback!
+    if (play) {
+      if (!videoEl.paused) videoEl.pause();
+      appState.musicFade ? AetherisAudio.fadeIn(musicEl, appState.musicFadeSec || 0.65) : musicEl.play().catch(()=>{ updateMusicUi(false); });
+    } else {
+      appState.musicFade ? AetherisAudio.fadeOut(musicEl, 0.35, () => updateMusicUi(false)) : musicEl.pause();
+    }
+  }
   function playNextMusic() { if (!musicQueue.length) return; openMusicWithItem(musicQueue[musicShuffle ? Math.floor(Math.random()*musicQueue.length) : (musicIndex+1)%musicQueue.length], musicQueue); }
   function playPrevMusic() { if (!musicQueue.length) return; if (musicEl.currentTime > 3) { musicEl.currentTime = 0; return; } openMusicWithItem(musicQueue[(musicIndex-1+musicQueue.length)%musicQueue.length], musicQueue); }
-  function updateMusicUi() { const p = !musicEl.paused, ic = p ? 'pause' : 'play'; $('m-btn-play').innerHTML = ico(ic,'lg'); if (!bgVideoAudioActive) $('bg-play-btn').innerHTML = ico(ic,'sm'); $('music-disc-core').classList.toggle('spinning', p); if (currentMusicItem) { $('music-stage-title').textContent = currentMusicItem.title; $('music-stage-sub').textContent = `${currentMusicItem.artist||currentMusicItem.folderName} • ${currentMusicItem.ext}`; $('bg-audio-title').textContent = currentMusicItem.title; if (musicStageOpen) syncNativeTitleBar(currentMusicItem.name || currentMusicItem.title); } }
+  function updateMusicUi(forcePlaying = null) {
+    const p = forcePlaying !== null ? Boolean(forcePlaying) : !musicEl.paused;
+    const ic = p ? 'pause' : 'play';
+    $('m-btn-play').innerHTML = ico(ic,'lg');
+    if (!bgVideoAudioActive) $('bg-play-btn').innerHTML = ico(ic,'sm');
+    $('music-disc-core').classList.toggle('spinning', p);
+    if (currentMusicItem) {
+      $('music-stage-title').textContent = currentMusicItem.title;
+      $('music-stage-sub').textContent = `${currentMusicItem.artist||currentMusicItem.folderName} • ${currentMusicItem.ext}`;
+      $('bg-audio-title').textContent = currentMusicItem.title;
+      if (musicStageOpen) syncNativeTitleBar(currentMusicItem.name || currentMusicItem.title);
+    }
+  }
   function renderMusicQueue() { $('music-queue-count').textContent = `${musicQueue.length} tracks`; $('music-queue-list').innerHTML = musicQueue.map((t,i)=>`<div class="queue-row ${i===musicIndex?'playing':''}" data-mq="${i}"><span class="mono" style="font-size:11px;color:var(--accent-1)">${String(i+1).padStart(2,'0')}</span><div style="min-width:0;flex:1"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title)}</div></div></div>`).join(''); $('music-queue-list').querySelectorAll('[data-mq]').forEach(r => r.onclick = () => openMusicWithItem(musicQueue[Number(r.dataset.mq)], musicQueue)); }
-  musicEl.addEventListener('timeupdate', () => { const c = musicEl.currentTime||0, d = isFinite(musicEl.duration)?musicEl.duration:0; $('m-time-cur').textContent = fmtTime(c); $('m-time-tot').textContent = fmtTime(d); if (!playerOpen && !musicStageOpen && currentMusicItem) $('bg-audio-time').textContent = `${fmtTime(c)} / ${fmtTime(d)}`; if (d>0) { const f = Math.max(0, Math.min(1, c/d)); $('m-seek-fill').style.transform = `scaleX(${f.toFixed(4)})`; $('m-seek-thumb').style.left = `${(f*100).toFixed(2)}%`; } });
-  musicEl.addEventListener('play', updateMusicUi); musicEl.addEventListener('pause', updateMusicUi);
+  musicEl.addEventListener('timeupdate', () => { const c = musicEl.currentTime||0, d = isFinite(musicEl.duration)?musicEl.duration:0; $('m-time-cur').textContent = fmtTime(c); $('m-time-tot').textContent = fmtTime(d); if (!playerOpen && !musicStageOpen && currentMusicItem) $('bg-audio-time').textContent = `${fmtTime(c)} / ${fmtTime(d)}`; if (d>0) { const f = Math.max(0, Math.min(1, c/d)); $('m-seek-fill').style.transform = `scaleX(${f.toFixed(4)})`; const px = Math.max(8, Math.min((musicSeekTrackWidth || 16) - 8, 8 + f * Math.max(0, (musicSeekTrackWidth || 16) - 16))); $('m-seek-thumb').style.setProperty('--thumb-x', `${px.toFixed(1)}px`); } });
+  musicEl.addEventListener('play', () => updateMusicUi(true)); musicEl.addEventListener('pause', () => updateMusicUi(false));
   musicEl.addEventListener('ended', () => { if (musicRepeat==='one') { musicEl.currentTime=0; toggleMusicPlay(true); } else if (musicRepeat==='all' || musicIndex<musicQueue.length-1) playNextMusic(); });
-  { const sb=$('m-seekbar'); let d=false; const g=x=>{ if(!isFinite(musicEl.duration))return; const r=sb.getBoundingClientRect(); musicEl.currentTime=Math.max(0,Math.min(1,(x-r.left)/r.width))*musicEl.duration; }; sb.addEventListener('pointerdown',e=>{d=true;sb.setPointerCapture(e.pointerId);g(e.clientX);}); sb.addEventListener('pointermove',e=>{if(d)g(e.clientX);}); sb.addEventListener('pointerup',()=>{d=false;}); }
+  { const sb=$('m-seekbar'); let d=false; const g=x=>{ if(!isFinite(musicEl.duration))return; const r=sb.getBoundingClientRect(); musicEl.currentTime=Math.max(0,Math.min(1,(x-r.left)/Math.max(1,r.width)))*musicEl.duration; }; sb.addEventListener('pointerdown',e=>{e.stopPropagation();d=true;try{sb.setPointerCapture(e.pointerId);}catch{}g(e.clientX);}); sb.addEventListener('pointermove',e=>{if(d){e.stopPropagation();g(e.clientX);}}); sb.addEventListener('pointerup',e=>{d=false;try{sb.releasePointerCapture(e.pointerId);}catch{}}); }
   $('btn-music-back').onclick = closeMusicStage; $('m-btn-play').onclick = () => toggleMusicPlay(); $('m-btn-next').onclick = playNextMusic; $('m-btn-prev').onclick = playPrevMusic;
   $('m-btn-shuffle').onclick = () => { musicShuffle=!musicShuffle; $('m-btn-shuffle').classList.toggle('active',musicShuffle); };
   $('m-btn-repeat').onclick = () => { const o=['all','one','off']; musicRepeat=o[(o.indexOf(musicRepeat)+1)%3]; $('m-btn-repeat').textContent=`Repeat: ${musicRepeat.toUpperCase()}`; };
   $('btn-music-fade').onclick = () => { appState.musicFade=!appState.musicFade; $('btn-music-fade').textContent=appState.musicFade?'Fade: ON':'Fade: OFF'; $('btn-music-fade').classList.toggle('active',appState.musicFade); persistState(); };
-  $('btn-music-queue-toggle').onclick = () => { $('music-queue-drawer').classList.toggle('collapsed'); $('btn-music-queue-toggle').classList.toggle('active', !$('music-queue-drawer').classList.contains('collapsed')); };
+  $('btn-music-queue-toggle').onclick = () => { appState.musicQueueOpen = !(appState.musicQueueOpen !== false); applyMusicQueueState(); persistState(); };
+  $('btn-music-queue-close')?.addEventListener('click', () => { appState.musicQueueOpen = false; applyMusicQueueState(); persistState(); });
   $('btn-music-eq').onclick = () => { const b=$('modal-box'); b.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong class="display-font" style="color:var(--accent-1)">Sonic EQ</strong><button class="vx-btn sm sq" id="meq-c">${ico('close','sm')}</button></div><div class="chip-row">${Object.keys(AetherisAudio.PRESETS).map(n=>`<button class="vx-btn sm ${appState.eqPreset===n?'active':''}" data-meq="${esc(n)}">${esc(n)}</button>`).join('')}</div>`; $('modal-backdrop').classList.add('open'); $('meq-c').onclick=()=>$('modal-backdrop').classList.remove('open'); b.querySelectorAll('[data-meq]').forEach(x=>x.onclick=()=>{appState.eqPreset=x.dataset.meq;appState.eqBands=AetherisAudio.applyPreset(appState.eqPreset);persistState();$('modal-backdrop').classList.remove('open');}); };
   $('m-vol-slider').oninput = e => setVolume(Number(e.target.value));
 
@@ -1588,7 +2247,10 @@
     pauseAllGridPreviews();
     overlayHaltReasons.clear(); wasPlayingBeforeHalt = false;
     currentItem = item; currentQueue = queue.length ? queue : [item]; currentQueueIndex = Math.max(0, currentQueue.findIndex(q => q.id === item.id));
-    appState.watchedMap[item.id] = true; appState.history = [item.id, ...appState.history.filter(x => x !== item.id)].slice(0, 30); persistState();
+    recordRecentOpen(item);
+    recordLastPlayed(item);
+    lastSavedSec = -1;
+    appState.watchedMap[item.id] = true; appState.history = [item.id, ...appState.history.filter(x => x !== item.id)].slice(0, 30); flushPersistState();
 
     pState.zoom = 1; pState.panX = 0; pState.panY = 0; pState.rotate = 0; pState.abA = null; pState.abB = null;
     pState.subTracks = []; pState.activeSubIds = []; pState.parsedSubMap.clear(); lastSubHtml = ''; subtitleBox.innerHTML = '';
@@ -1663,7 +2325,11 @@
 
   function closeVideoPlayer(keepBg = false) {
     if (sessionRecorder.isRecording()) sessionRecorder.stop();
-    if (currentItem && isFinite(videoEl.duration) && videoEl.currentTime > 2) { appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration }; persistState(); }
+    if (currentItem && isFinite(videoEl.duration) && videoEl.currentTime > 1) {
+      appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration };
+      recordLastPlayed(currentItem, videoEl.currentTime);
+    }
+    flushPersistState();
     exitMiniPiP(); overlayHaltReasons.clear(); wasPlayingBeforeHalt = false;
     if (!keepBg) { videoEl.pause(); bgVideoAudioActive = false; } else { bgVideoAudioActive = true; $('bg-audio-title').textContent = currentItem?.title || 'Audio'; $('bg-audio-bar').classList.add('visible'); }
     playerOpen = false; playerStage.classList.remove('open'); closeDrawer();
@@ -1677,12 +2343,12 @@
     if (!videoEl.src) return;
     const play = force !== null ? force : videoEl.paused;
     if (play) { if (!musicEl.paused) AetherisAudio.fadeOut(musicEl, 0.3); if (AetherisAudio.needsDsp()) AetherisAudio.init(videoEl); videoEl.play().catch(()=>{}); popCenterEmblem('play'); if (!playerStage.classList.contains('hud-hidden')) scheduleHudAutoHide(); }
-    else { videoEl.pause(); popCenterEmblem('pause'); if (currentItem && isFinite(videoEl.duration)) { appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration }; persistState(); } }
+    else { videoEl.pause(); popCenterEmblem('pause'); if (currentItem && isFinite(videoEl.duration)) { appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration }; recordLastPlayed(currentItem, videoEl.currentTime); flushPersistState(); } }
     updateVideoPlayButtons();
   }
   function playNextVideo() { if (currentQueueIndex < currentQueue.length - 1) openVideoPlayerWithItem(currentQueue[currentQueueIndex + 1], currentQueue); else toast('End of queue'); }
   function playPrevVideo() { if (currentQueueIndex > 0) openVideoPlayerWithItem(currentQueue[currentQueueIndex - 1], currentQueue); }
-  function updateVideoPlayButtons() { const ic = videoEl.paused ? 'play' : 'pause'; $('btn-play-pause').innerHTML = ico(ic,'lg'); $('pip-play-btn').innerHTML = ico(ic,'lg'); $('det-play-btn').innerHTML = ico(ic,'sm'); if (bgVideoAudioActive) $('bg-play-btn').innerHTML = ico(ic,'sm'); }
+  function updateVideoPlayButtons() { const ic = videoEl.paused ? 'play' : 'pause'; $('btn-play-pause').innerHTML = ico(ic,'lg'); $('pip-play-btn').innerHTML = ico(ic,'lg'); if (bgVideoAudioActive) $('bg-play-btn').innerHTML = ico(ic,'sm'); }
   function popCenterEmblem(ic) { const el = $('center-emblem'); el.innerHTML = I[ic]||''; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
   function scheduleHudAutoHide() { clearTimeout(hudTimer); const ms = Math.max(1500, (appState.gestures.hudAutoHideSec || 3) * 1000); if (!drawerOpen && !videoEl.paused) hudTimer = setTimeout(() => { if (!drawerOpen && !videoEl.paused && !pState.holdActive) playerStage.classList.add('hud-hidden'); }, ms); }
   function syncTimelineHud(cur, dur) {
@@ -1692,7 +2358,8 @@
       const frac = Math.max(0, Math.min(1, cur / dur));
       // GPU Compositor-only transform: scaleX() — ZERO layout recalculation!
       $('seek-fill').style.transform = `scaleX(${frac.toFixed(4)})`;
-      $('seek-thumb').style.left = `${(frac * 100).toFixed(2)}%`;
+      const px = Math.max(8, Math.min((videoSeekTrackWidth || 16) - 8, 8 + frac * Math.max(0, (videoSeekTrackWidth || 16) - 16)));
+      $('seek-thumb').style.setProperty('--thumb-x', `${px.toFixed(1)}px`);
     }
   }
   function showHudTemporary() {
@@ -1716,17 +2383,30 @@
     if ($('v-sat-lbl')) $('v-sat-lbl').textContent = `${pState.saturate}%`;
   }
   function applySubtitleStyle() {
-    const s = appState.subStyle; subtitleLayer.style.bottom = `${s.bottomPct}%`; subtitleLayer.style.display = s.enabled ? 'flex' : 'none';
-    subtitleBox.style.fontFamily = s.fontFamily; subtitleBox.style.fontSize = `${s.size}px`; subtitleBox.style.color = s.color;
-    subtitleBox.style.background = hexToRgba(s.bgColor||'#040812', s.bgOpacity); subtitleBox.style.fontStyle = s.italic ? 'italic' : 'normal';
-    const ow = Number(s.outlineWidth||0), oc = s.outlineColor||'#000'; const sh = [];
-    if (ow>0) sh.push(`-${ow}px -${ow}px 0 ${oc}`,`${ow}px -${ow}px 0 ${oc}`,`-${ow}px ${ow}px 0 ${oc}`,`${ow}px ${ow}px 0 ${oc}`);
-    if (s.shadow) sh.push('0 3px 10px rgba(0,0,0,0.95)'); subtitleBox.style.textShadow = sh.join(', ') || 'none';
+    const s = appState.subStyle;
+    const posX = Math.max(8, Math.min(92, Number(s.posX ?? 50)));
+    subtitleLayer.style.bottom = `${Math.max(3, Math.min(82, Number(s.bottomPct ?? 12)))}%`;
+    subtitleLayer.style.display = s.enabled ? 'flex' : 'none';
+    subtitleLayer.style.justifyContent = s.align === 'left' ? 'flex-start' : (s.align === 'right' ? 'flex-end' : 'center');
+    subtitleLayer.style.transform = posX === 50 ? '' : `translate3d(${(posX - 50).toFixed(1)}%, 0, 0)`;
+    subtitleBox.style.fontFamily = s.fontFamily || "'Segoe UI Variable','Inter',sans-serif";
+    subtitleBox.style.fontSize = `${s.size}px`;
+    subtitleBox.style.fontWeight = String(s.weight || 700);
+    subtitleBox.style.lineHeight = String(s.lineHeight || 1.38);
+    subtitleBox.style.textAlign = s.align || 'center';
+    subtitleBox.style.color = s.color;
+    subtitleBox.style.setProperty('--sub-secondary-color', s.secondaryColor || '#ffe066');
+    subtitleBox.style.background = hexToRgba(s.bgColor || '#040812', s.bgOpacity);
+    subtitleBox.style.fontStyle = s.italic ? 'italic' : 'normal';
+    const ow = Number(s.outlineWidth || 0), oc = s.outlineColor || '#000000', shadows = [];
+    if (ow > 0) shadows.push(`-${ow}px -${ow}px 0 ${oc}`, `${ow}px -${ow}px 0 ${oc}`, `-${ow}px ${ow}px 0 ${oc}`, `${ow}px ${ow}px 0 ${oc}`);
+    if (s.shadow) shadows.push('0 3px 10px rgba(0,0,0,0.96)');
+    subtitleBox.style.textShadow = shadows.join(', ') || 'none';
   }
   function showVertGauge(kind, val) {
     const el = $(kind==='brightness'?'gauge-brightness':'gauge-volume');
     if (kind==='brightness') { $('gauge-brightness-fill').style.height=`${Math.max(0,Math.min(100,((val-10)/140)*100))}%`; $('gauge-brightness-val').textContent=`${val}%`; }
-    else { const f=$('gauge-volume-fill'); f.style.height=`${Math.max(0,Math.min(100,(val/200)*100))}%`; f.classList.toggle('boost',val>100); $('gauge-volume-val').textContent=`${val}%`; const vi=val===0?I.volMute:I.volHigh; $('gauge-vol-icon').innerHTML=vi; $('hud-vol-ico').innerHTML=vi; $('pip-mute-btn').innerHTML=`<span class="vx-ico">${vi}</span>`; $('det-mute-btn').innerHTML=`<span class="vx-ico sm">${vi}</span>`; $('hud-vol-text').textContent=`${val}%`; if ($('m-vol-slider')) { $('m-vol-slider').value=String(val); $('m-vol-lbl').textContent=`${val}%`; } if ($('eq-vol-slider')) { $('eq-vol-slider').value=String(val); $('eq-vol-lbl').textContent=`${val}%`; } }
+    else { const f=$('gauge-volume-fill'); f.style.height=`${Math.max(0,Math.min(100,(val/200)*100))}%`; f.classList.toggle('boost',val>100); $('gauge-volume-val').textContent=`${val}%`; const vi=val===0?I.volMute:I.volHigh; $('gauge-vol-icon').innerHTML=vi; $('hud-vol-ico').innerHTML=vi; $('pip-mute-btn').innerHTML=`<span class="vx-ico">${vi}</span>`; $('hud-vol-text').textContent=`${val}%`; if ($('m-vol-slider')) { $('m-vol-slider').value=String(val); $('m-vol-lbl').textContent=`${val}%`; } if ($('eq-vol-slider')) { $('eq-vol-slider').value=String(val); $('eq-vol-lbl').textContent=`${val}%`; } }
     el.classList.add('visible'); clearTimeout(gaugeTimer); gaugeTimer = setTimeout(() => { $('gauge-brightness').classList.remove('visible'); $('gauge-volume').classList.remove('visible'); }, 950);
   }
   function setVolume(p) { pState.volume = AetherisAudio.setVolumePercent(p, playerOpen ? videoEl : musicEl); if (pState.volume>0) pState.lastNonZeroVol = pState.volume; showVertGauge('volume', pState.volume); }
@@ -1767,15 +2447,124 @@
     } else if (drawerTab==='subs') {
       const s=appState.subStyle;
       const list=pState.subTracks.map(tr=>{const chk=pState.activeSubIds.includes(tr.id);return `<label class="sub-track-row ${chk?'active':''}"><input type="checkbox" data-sub-chk="${esc(tr.id)}" ${chk?'checked':''}/><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tr.name)}</span>${tr.embedded?'<span class="badge-chip mono">EMB</span>':''}</label>`;}).join('')||'<div style="font-size:12px;color:var(--text-dim)">No subtitles yet.</div>';
-      body.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><span class="mono" style="font-size:10.5px;color:var(--accent-1)">MULTI-SUBTITLES</span><button class="vx-btn primary sm" id="btn-load-sub">+ Open</button></div><div style="display:flex;flex-direction:column;gap:5px">${list}</div><div style="display:flex;gap:10px"><label style="font-size:12px"><input type="checkbox" id="sub-en" ${s.enabled?'checked':''}/> Show</label><label style="font-size:12px"><input type="checkbox" id="sub-it" ${s.italic?'checked':''}/> Italic</label><label style="font-size:12px"><input type="checkbox" id="sub-sh" ${s.shadow?'checked':''}/> Shadow</label></div><div><div style="display:flex;justify-content:space-between;font-size:11.5px"><span>Sync</span><span id="sub-off-v" class="mono">${s.offsetSec.toFixed(1)}s</span></div><input class="vx-slider" type="range" id="sub-off" min="-10" max="10" step="0.1" value="${s.offsetSec}" style="width:100%"/></div><div><div style="display:flex;justify-content:space-between;font-size:11.5px"><span>Size</span><span id="sub-sz-v" class="mono">${s.size}px</span></div><input class="vx-slider" type="range" id="sub-size" min="14" max="56" value="${s.size}" style="width:100%"/></div><div><div style="display:flex;justify-content:space-between;font-size:11.5px"><span>Position</span><span class="mono">${s.bottomPct}%</span></div><input class="vx-slider" type="range" id="sub-pos" min="4" max="75" value="${s.bottomPct}" style="width:100%"/></div>`;
+      const presetBtns = Object.entries(SUB_PRESETS).map(([k, p]) => `<button class="sub-preset-btn ${s.preset===k?'active':''}" data-sub-preset="${k}">${esc(p.label)}</button>`).join('');
+      body.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><span class="mono" style="font-size:10.5px;color:var(--accent-1)">MULTI-SUBTITLES</span><button class="vx-btn primary sm" id="btn-load-sub">+ Open</button></div>
+        <div style="display:flex;flex-direction:column;gap:5px">${list}</div>
+        <div><div style="font-size:10.5px;font-weight:700;color:var(--text-dim);letter-spacing:0.08em">STYLE PRESETS</div><div class="sub-preset-grid">${presetBtns}</div></div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap"><label style="font-size:12px"><input type="checkbox" id="sub-en" ${s.enabled?'checked':''}/> Show</label><label style="font-size:12px"><input type="checkbox" id="sub-it" ${s.italic?'checked':''}/> Italic</label><label style="font-size:12px"><input type="checkbox" id="sub-sh" ${s.shadow?'checked':''}/> Shadow</label></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:11.5px"><span>Sync Offset</span><span id="sub-off-v" class="mono">${Number(s.offsetSec||0).toFixed(1)}s</span></div><input class="vx-slider" type="range" id="sub-off" min="-10" max="10" step="0.1" value="${s.offsetSec||0}" style="width:100%"/></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:11.5px"><span>Text Size (or 2-finger pinch)</span><span id="sub-sz-v" class="mono">${s.size}px</span></div><input class="vx-slider" type="range" id="sub-size" min="14" max="56" value="${s.size}" style="width:100%"/></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Vertical Y</span><span id="sub-pos-v" class="mono">${s.bottomPct}%</span></div><input class="vx-slider" type="range" id="sub-pos" min="3" max="82" value="${s.bottomPct}" style="width:100%"/></div>
+          <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Horizontal X</span><span id="sub-posx-v" class="mono">${s.posX ?? 50}%</span></div><input class="vx-slider" type="range" id="sub-posx" min="10" max="90" value="${s.posX ?? 50}" style="width:100%"/></div>
+        </div>
+        <details class="sub-advanced-panel" id="sub-adv-details" ${s.advancedOpen !== false ? 'open' : ''} style="padding:10px 11px;border-radius:11px;background:var(--surface-well);border:1px solid var(--border-subtle)">
+          <summary style="font-size:12px;font-weight:800;color:var(--accent-1);cursor:pointer">Advanced Subtitle Styling</summary>
+          <div class="setting-row" style="padding:8px 0"><span style="font-size:11.5px;font-weight:700">Font Family</span>
+            <select class="recessed-select" id="sub-font" style="font-size:11px;padding:5px 8px">
+              <option value="'Segoe UI Variable','Inter',sans-serif" ${String(s.fontFamily).includes('Segoe UI')?'selected':''}>Segoe / Clean Sans</option>
+              <option value="'Inter',sans-serif" ${String(s.fontFamily).includes('Inter') && !String(s.fontFamily).includes('Segoe UI')?'selected':''}>Inter</option>
+              <option value="'Space Grotesk',sans-serif" ${String(s.fontFamily).includes('Space')?'selected':''}>Space Grotesk</option>
+              <option value="Georgia,serif" ${String(s.fontFamily).includes('Georgia')?'selected':''}>Cinema Serif</option>
+              <option value="'JetBrains Mono',monospace" ${String(s.fontFamily).includes('JetBrains')?'selected':''}>Monospace</option>
+            </select>
+          </div>
+          <div class="setting-row" style="padding:8px 0"><span style="font-size:11.5px;font-weight:700">Align / Weight</span>
+            <div style="display:flex;gap:5px">
+              <select class="recessed-select" id="sub-align" style="font-size:11px;padding:5px 7px"><option value="left" ${s.align==='left'?'selected':''}>Left</option><option value="center" ${s.align==='center'?'selected':''}>Center</option><option value="right" ${s.align==='right'?'selected':''}>Right</option></select>
+              <select class="recessed-select" id="sub-weight" style="font-size:11px;padding:5px 7px"><option value="500" ${s.weight==500?'selected':''}>Medium</option><option value="700" ${s.weight==700?'selected':''}>Bold</option><option value="800" ${s.weight==800?'selected':''}>Heavy</option></select>
+            </div>
+          </div>
+          <div class="setting-row" style="padding:8px 0"><span style="font-size:11.5px;font-weight:700">Text / Dual / Outline / BG</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input type="color" id="sub-color" value="${s.color}" title="Primary Text Color"/>
+              <input type="color" id="sub-sec-color" value="${s.secondaryColor||'#ffe066'}" title="Secondary Dual-Sub Color"/>
+              <input type="color" id="sub-outline-color" value="${s.outlineColor}" title="Text Outline Color"/>
+              <input type="color" id="sub-bg-color" value="${s.bgColor}" title="Backdrop Color"/>
+            </div>
+          </div>
+          <div style="margin-top:4px"><div style="display:flex;justify-content:space-between;font-size:11px"><span>Backdrop Opacity</span><span class="mono" id="sub-bgop-v">${Math.round((s.bgOpacity??0.58)*100)}%</span></div>
+            <input class="vx-slider" type="range" id="sub-bgop" min="0" max="1" step="0.05" value="${s.bgOpacity??0.58}" style="width:100%"/>
+          </div>
+          <div style="margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:11px"><span>Outline / Line Spacing</span><span class="mono" id="sub-adv-v">${s.outlineWidth}px • ${s.lineHeight}</span></div>
+            <div style="display:flex;gap:6px"><input class="vx-slider" type="range" id="sub-outline" min="0" max="5" step="1" value="${s.outlineWidth}" style="flex:1"/><input class="vx-slider" type="range" id="sub-lineheight" min="1.1" max="1.8" step="0.05" value="${s.lineHeight}" style="flex:1"/></div>
+          </div>
+          <div style="margin-top:6px"><div style="display:flex;justify-content:space-between;font-size:11px"><span>Speed Factor (Drift Fix)</span><span class="mono" id="sub-spd-v">${Number(s.speedFactor||1).toFixed(2)}x</span></div>
+            <input class="vx-slider" type="range" id="sub-speed" min="0.90" max="1.10" step="0.01" value="${s.speedFactor||1}" style="width:100%"/>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:10px">
+            <button class="vx-btn sm" id="sub-reset-pos" style="flex:1">Reset Position</button>
+            <button class="vx-btn sm" id="sub-reset-all" style="flex:1">Reset Style</button>
+          </div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:6px">Touch / Mouse on captions: drag 1 finger anywhere (X+Y) • pinch 2 fingers (or wheel) to resize live.</div>
+        </details>`;
       body.querySelectorAll('[data-sub-chk]').forEach(c=>c.onchange=async()=>{const id=c.dataset.subChk;if(c.checked){if(!pState.activeSubIds.includes(id))pState.activeSubIds.push(id);const tr=pState.subTracks.find(t=>t.id===id);if(tr)await loadTrackCues(tr);}else pState.activeSubIds=pState.activeSubIds.filter(x=>x!==id);lastSubHtml='';savePerVideoSubState();renderDrawerBody();});
+      body.querySelectorAll('[data-sub-preset]').forEach(btn=>btn.onclick=()=>{const p=SUB_PRESETS[btn.dataset.subPreset];if(!p)return;Object.assign(s,p,{preset:btn.dataset.subPreset});applySubtitleStyle();persistState();renderDrawerBody();});
       $('btn-load-sub').onclick=async()=>{if(isDesktop){const p=await desktop.pickSubtitleFile();if(p){const ct=await desktop.readTextFile(p);if(ct)handleAddOrReplaceSubtitle({id:'man-'+Date.now(),name:p.split(/[\\/]/).pop(),path:p,content:ct,embedded:false});}}else $('web-sub-picker').click();};
+      $('sub-adv-details')?.addEventListener('toggle', e=>{ s.advancedOpen = e.target.open; persistState(); });
       $('sub-en').onchange=e=>{s.enabled=e.target.checked;applySubtitleStyle();persistState();};
       $('sub-it').onchange=e=>{s.italic=e.target.checked;applySubtitleStyle();persistState();};
       $('sub-sh').onchange=e=>{s.shadow=e.target.checked;applySubtitleStyle();persistState();};
       $('sub-off').oninput=e=>{s.offsetSec=Number(e.target.value);$('sub-off-v').textContent=`${s.offsetSec.toFixed(1)}s`;persistState();};
       $('sub-size').oninput=e=>{s.size=Number(e.target.value);$('sub-sz-v').textContent=`${s.size}px`;applySubtitleStyle();persistState();};
-      $('sub-pos').oninput=e=>{s.bottomPct=Number(e.target.value);applySubtitleStyle();persistState();};
+      $('sub-pos').oninput=e=>{s.bottomPct=Number(e.target.value);if($('sub-pos-v'))$('sub-pos-v').textContent=`${s.bottomPct}%`;applySubtitleStyle();persistState();};
+      $('sub-posx').oninput=e=>{s.posX=Number(e.target.value);if($('sub-posx-v'))$('sub-posx-v').textContent=`${s.posX}%`;applySubtitleStyle();persistState();};
+      $('sub-font')?.addEventListener('change',e=>{s.fontFamily=e.target.value;applySubtitleStyle();persistState();});
+      $('sub-align')?.addEventListener('change',e=>{s.align=e.target.value;applySubtitleStyle();persistState();});
+      $('sub-weight')?.addEventListener('change',e=>{s.weight=Number(e.target.value);applySubtitleStyle();persistState();});
+      $('sub-color')?.addEventListener('input',e=>{s.color=e.target.value;applySubtitleStyle();persistState();});
+      $('sub-sec-color')?.addEventListener('input',e=>{s.secondaryColor=e.target.value;applySubtitleStyle();persistState();});
+      $('sub-outline-color')?.addEventListener('input',e=>{s.outlineColor=e.target.value;applySubtitleStyle();persistState();});
+      $('sub-bg-color')?.addEventListener('input',e=>{s.bgColor=e.target.value;applySubtitleStyle();persistState();});
+      $('sub-bgop')?.addEventListener('input',e=>{s.bgOpacity=Number(e.target.value);if($('sub-bgop-v'))$('sub-bgop-v').textContent=`${Math.round(s.bgOpacity*100)}%`;applySubtitleStyle();persistState();});
+      $('sub-speed')?.addEventListener('input',e=>{s.speedFactor=Number(e.target.value);if($('sub-spd-v'))$('sub-spd-v').textContent=`${s.speedFactor.toFixed(2)}x`;persistState();});
+      const updateAdvancedSubLabel=()=>{if($('sub-adv-v'))$('sub-adv-v').textContent=`${s.outlineWidth}px • ${s.lineHeight}`;};
+      $('sub-outline')?.addEventListener('input',e=>{s.outlineWidth=Number(e.target.value);updateAdvancedSubLabel();applySubtitleStyle();persistState();});
+      $('sub-lineheight')?.addEventListener('input',e=>{s.lineHeight=Number(e.target.value);updateAdvancedSubLabel();applySubtitleStyle();persistState();});
+      $('sub-reset-pos')?.addEventListener('click',()=>{s.bottomPct=12;s.posX=50;applySubtitleStyle();persistState();renderDrawerBody();toast('Subtitle position reset');});
+      $('sub-reset-all')?.addEventListener('click',()=>{Object.assign(appState.subStyle, structuredClone(DEFAULT_STATE.subStyle));applySubtitleStyle();persistState();renderDrawerBody();toast('Subtitle style reset');});
+    } else if (drawerTab==='marks') {
+      const marks = currentItem ? (appState.bookmarks[currentItem.id] || []) : [];
+      const markRows = marks.map(mk => `<div class="mark-row">
+        <button class="mark-jump" data-jump-mark="${mk.time}">
+          <span class="mono" style="color:var(--accent-1);font-weight:800">${fmtTime(mk.time)}</span>
+          <span style="margin-left:6px">${esc(mk.note || 'Scene Mark')}</span>
+        </button>
+        <button class="vx-btn sm sq danger" data-del-mark="${esc(mk.id)}" style="width:26px;height:26px" title="Remove">${ico('close','sm')}</button>
+      </div>`).join('') || '<div style="font-size:12px;color:var(--text-dim)">No bookmarks yet. Tap + Add or press <strong>Shift+B</strong> during playback.</div>';
+      const sleepOpts = [[0,'Off'],[15,'15m'],[30,'30m'],[60,'60m'],[-1,'End of Ep']];
+      body.innerHTML=`<div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="mono" style="font-size:10.5px;color:var(--accent-1)">${ico('bookmark','sm')} SCENE BOOKMARKS</span>
+            <div style="display:flex;gap:5px">
+              ${marks.length ? `<button class="vx-btn sm" id="mk-export">Export</button>` : ''}
+              <button class="vx-btn primary sm" id="mk-add">+ Add @ ${fmtTime(videoEl.currentTime||0)}</button>
+            </div>
+          </div>
+          <input class="recessed-input" id="mk-note-input" placeholder="Optional label (e.g. Great scene, Quote)..." style="width:100%;margin-bottom:8px;font-size:12px"/>
+          <div style="display:flex;flex-direction:column;gap:6px">${markRows}</div>
+        </div>
+        <div style="border-top:1px solid var(--border-subtle);padding-top:12px">
+          <div class="mono" style="font-size:10.5px;color:var(--accent-1);margin-bottom:8px">${ico('moon','sm')} SLEEP TIMER</div>
+          <div class="chip-row">${sleepOpts.map(([mins, lbl]) => {
+            const active = (mins === -1 && pState.sleepEndOfVideo) || (mins === 0 && !pState.sleepEndOfVideo && !pState.sleepEndMs) || (mins > 0 && pState.sleepMins === mins);
+            return `<button class="vx-btn sm ${active?'active':''}" data-sleep-mins="${mins}">${lbl}</button>`;
+          }).join('')}</div>
+          <div id="sleep-drawer-status" style="font-size:11.5px;color:var(--text-dim);margin-top:6px">${getSleepLabel()}</div>
+        </div>`;
+      $('mk-add')?.addEventListener('click', () => addSceneBookmark($('mk-note-input')?.value?.trim()));
+      $('mk-export')?.addEventListener('click', () => {
+        if (!currentItem) return;
+        const txt = `${currentItem.title} — Bookmarks\n\n` + marks.map(m => `[${fmtTime(m.time)}] ${m.note || 'Scene Mark'}`).join('\n');
+        const blob = new Blob([txt], { type:'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = `${currentItem.title.replace(/[^a-z0-9_-]+/gi,'_')}-bookmarks.txt`; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        toast('Exported bookmarks (.txt)');
+      });
+      body.querySelectorAll('[data-jump-mark]').forEach(b => b.onclick = () => { if (isFinite(videoEl.duration)) { videoEl.currentTime = Number(b.dataset.jumpMark); toast(`Jumped to ${fmtTime(Number(b.dataset.jumpMark))}`); } });
+      body.querySelectorAll('[data-del-mark]').forEach(b => b.onclick = () => { if (!currentItem) return; appState.bookmarks[currentItem.id] = (appState.bookmarks[currentItem.id]||[]).filter(m => m.id !== b.dataset.delMark); persistState(); renderDrawerBody(); });
+      body.querySelectorAll('[data-sleep-mins]').forEach(b => b.onclick = () => { setSleepTimer(Number(b.dataset.sleepMins)); renderDrawerBody(); });
     } else if (drawerTab==='video') {
       const spds=[0.25,0.5,0.75,1,1.25,1.5,2,3,4,5];
       body.innerHTML=`<div class="chip-row">${spds.map(sp=>`<button class="vx-btn sm mono ${Math.abs(pState.baseRate-sp)<0.01?'active':''}" data-spd="${sp}">${sp}x</button>`).join('')}</div><div><div style="display:flex;justify-content:space-between;font-size:12px"><span>Brightness</span><span id="v-bright-lbl" class="mono" style="color:var(--accent-1)">${pState.brightness}%</span></div><input class="vx-slider" type="range" id="v-bright" min="10" max="150" value="${pState.brightness}" style="width:100%"/></div><div><div style="display:flex;justify-content:space-between;font-size:12px"><span>Contrast</span><span id="v-cont-lbl" class="mono" style="color:var(--accent-1)">${pState.contrast}%</span></div><input class="vx-slider" type="range" id="v-cont" min="50" max="160" value="${pState.contrast}" style="width:100%"/></div><div><div style="display:flex;justify-content:space-between;font-size:12px"><span>Saturation</span><span id="v-sat-lbl" class="mono" style="color:var(--accent-1)">${pState.saturate}%</span></div><input class="vx-slider" type="range" id="v-sat" min="0" max="200" value="${pState.saturate}" style="width:100%"/></div><div class="chip-row"><button class="vx-btn sm ${pState.flipH?'active':''}" id="v-fliph">Mirror H</button><button class="vx-btn sm ${pState.flipV?'active':''}" id="v-flipv">Flip V</button><button class="vx-btn sm ${pState.blueShield?'active':''}" id="v-blue">Eye Shield</button><button class="vx-btn sm" id="v-reset">Reset</button></div>`;
@@ -1796,11 +2585,66 @@
   // ---- GESTURES (INCLUDING 2-FINGER SWIPE UP -> DETACH & 2-FINGER LEFT/RIGHT -> FINE SEEK!) ----
   const DISPLAY_RUNGS = [5.0, 4.0, 3.0, 2.0, 1.0];
   function renderSpeedDial(r) { const rg = DISPLAY_RUNGS.includes(r)?DISPLAY_RUNGS:[...DISPLAY_RUNGS,r].sort((a,b)=>b-a); $('speed-dial-ladder').innerHTML=rg.map(v=>`<div class="speed-rung ${Math.abs(v-r)<0.01?'active':''}">${v.toFixed(v%1===0?0:1)}x</div>`).join(''); }
+  function addSceneBookmark(note = '') {
+    if (!currentItem || !isFinite(videoEl.duration)) return toast('Open a video first');
+    const id = 'mk-' + Date.now();
+    const list = appState.bookmarks[currentItem.id] || [];
+    list.push({ id, time: videoEl.currentTime || 0, note: note || `Mark ${list.length + 1}`, createdAt: Date.now() });
+    list.sort((a, b) => a.time - b.time);
+    appState.bookmarks[currentItem.id] = list;
+    persistState();
+    toast(`Bookmarked @ ${fmtTime(videoEl.currentTime || 0)}`);
+    if (drawerOpen && drawerTab === 'marks') renderDrawerBody();
+  }
+  function getSleepLabel() {
+    if (pState.sleepEndOfVideo) return 'Sleep: pauses at end of this episode';
+    if (pState.sleepEndMs > Date.now()) {
+      const s = Math.max(0, Math.ceil((pState.sleepEndMs - Date.now()) / 1000));
+      return `Sleep in ${fmtTime(s)}`;
+    }
+    return 'Sleep timer is off';
+  }
+  function setSleepTimer(mins) {
+    clearInterval(pState.sleepInterval); pState.sleepInterval = null;
+    pState.sleepEndMs = 0; pState.sleepEndOfVideo = false; pState.sleepMins = 0;
+    const pill = $('sleep-pill');
+    if (mins === -1) {
+      pState.sleepEndOfVideo = true;
+      pill.textContent = '🌙 Sleep: End'; pill.classList.add('active');
+      toast('Sleep timer set: end of video');
+    } else if (mins > 0) {
+      pState.sleepMins = mins;
+      pState.sleepEndMs = Date.now() + mins * 60 * 1000;
+      const tick = () => {
+        const left = pState.sleepEndMs - Date.now();
+        if (left <= 0) {
+          clearInterval(pState.sleepInterval); pState.sleepInterval = null;
+          pState.sleepEndMs = 0; pState.sleepMins = 0;
+          pill.classList.remove('active');
+          videoEl.pause();
+          toast('Sleep timer paused playback 🌙', 3500);
+          return;
+        }
+        pill.textContent = `🌙 ${fmtTime(Math.ceil(left / 1000))}`;
+        pill.classList.add('active');
+        if ($('sleep-drawer-status')) $('sleep-drawer-status').textContent = getSleepLabel();
+      };
+      tick();
+      pState.sleepInterval = setInterval(tick, 1000);
+      toast(`Sleep timer: ${mins} minutes`);
+    } else {
+      pill.classList.remove('active');
+      toast('Sleep timer cleared');
+    }
+  }
+
   AetherisGestures.attach({
     surface: $('gesture-surface'), getVideo: () => videoEl, isLocked: () => pState.locked, isMiniPiP: () => miniPiPActive,
     getSettings: () => appState.gestures, getState: () => pState,
+    isSubtitleGestureActive: () => isSubtitleGestureActive,
+    onForwardSubtitlePointer: (type, e) => { if (forwardSubtitlePointer) forwardSubtitlePointer(type, e); },
     onTogglePlay: () => toggleVideoPlay(), onDoubleTapCenter: () => toggleFullscreen(),
-    onTwoFingerUp: () => detachedOverlay.detach(appState.detachedShape || 'curved'),
+    onTwoFingerUp: () => detachedOverlay.detach(appState.detachedShape || 'curved', { item: currentItem, queue: currentQueue }),
     onTwoFingerSeek: (dir) => { const f = appState.gestures.fineSeekSec || 2; if (isFinite(videoEl.duration)) { videoEl.currentTime = Math.max(0, Math.min(videoEl.duration, videoEl.currentTime + dir * f)); toast(`${dir>0?'+':'−'}${f}s`, 850); } },
     onRevealEdgeHud: () => { if (playerStage.classList.contains('hud-hidden')) showHudTemporary(); else scheduleHudAutoHide(); },
     onSeekDelta: d => { if (isFinite(videoEl.duration)) videoEl.currentTime = Math.max(0, Math.min(videoEl.duration, videoEl.currentTime + d)); },
@@ -1817,35 +2661,216 @@
     onActivity: showHudTemporary
   });
 
-  // Subtitle Box Drag & Timeline Scrubber
-  { let d=false,sy=0,sp=12; subtitleBox.addEventListener('pointerdown',e=>{e.stopPropagation();d=true;sy=e.clientY;sp=appState.subStyle.bottomPct;subtitleBox.setPointerCapture(e.pointerId);}); subtitleBox.addEventListener('pointermove',e=>{if(!d)return;appState.subStyle.bottomPct=Math.max(4,Math.min(78,Math.round(sp+((sy-e.clientY)/Math.max(200,$('video-viewport').clientHeight))*100)));applySubtitleStyle();}); subtitleBox.addEventListener('pointerup',()=>{if(d){d=false;persistState();}}); subtitleBox.addEventListener('wheel',e=>{e.stopPropagation();e.preventDefault();appState.subStyle.size=Math.max(14,Math.min(56,appState.subStyle.size+(e.deltaY<0?2:-2)));applySubtitleStyle();persistState();},{passive:false}); }
+  // Subtitle Direct Manipulation: zero-lag 1-finger X+Y drag anywhere + generous 2-finger pinch resize!
+  {
+    const subPointers = new Map();
+    const pill = $('sub-gesture-pill');
+    let pillTimer = null;
+    let mode = 'idle';
+    let startX = 0, startY = 0, startBottom = 12, startPosX = 50, dragDx = 0, dragDy = 0;
+    let startPinchDistance = 0, startFontSize = 24, pinchFactor = 1;
+
+    const showSubPill = (txt) => {
+      if (!pill) return;
+      pill.textContent = txt; pill.classList.add('show');
+      clearTimeout(pillTimer); pillTimer = setTimeout(() => pill.classList.remove('show'), 750);
+    };
+    const syncSubDrawerSliders = () => {
+      if ($('sub-size')) $('sub-size').value = String(appState.subStyle.size);
+      if ($('sub-sz-v')) $('sub-sz-v').textContent = `${appState.subStyle.size}px`;
+      if ($('sub-pos')) $('sub-pos').value = String(appState.subStyle.bottomPct);
+      if ($('sub-pos-v')) $('sub-pos-v').textContent = `${appState.subStyle.bottomPct}%`;
+      if ($('sub-posx')) $('sub-posx').value = String(appState.subStyle.posX ?? 50);
+      if ($('sub-posx-v')) $('sub-posx-v').textContent = `${appState.subStyle.posX ?? 50}%`;
+    };
+    const enterPinch = () => {
+      mode = 'pinch';
+      const pts = [...subPointers.values()];
+      startPinchDistance = Math.max(12, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      startFontSize = appState.subStyle.size;
+      pinchFactor = 1;
+      dragDx = 0; dragDy = 0;
+    };
+    const commitCurrentGesture = () => {
+      if (mode === 'pinch') {
+        appState.subStyle.size = Math.max(14, Math.min(56, Math.round(startFontSize * pinchFactor)));
+        pinchFactor = 1;
+      } else if (mode === 'drag') {
+        const vp = $('video-viewport');
+        const w = Math.max(260, vp.clientWidth), h = Math.max(220, vp.clientHeight);
+        appState.subStyle.bottomPct = Math.max(3, Math.min(82, Math.round(startBottom - (dragDy / h) * 100)));
+        appState.subStyle.posX = Math.max(10, Math.min(90, Math.round(startPosX + (dragDx / w) * 100)));
+        dragDx = 0; dragDy = 0;
+      }
+      subtitleBox.style.transform = 'translate3d(0,0,0)';
+      applySubtitleStyle();
+      syncSubDrawerSliders();
+      persistState();
+    };
+
+    const handleSubDown = (e) => {
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+      subPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      isSubtitleGestureActive = true;
+      try { subtitleBox.setPointerCapture(e.pointerId); } catch {}
+      if (subPointers.size >= 2) {
+        enterPinch();
+        showSubPill(`Pinch • ${appState.subStyle.size}px`);
+        return;
+      }
+      mode = 'drag';
+      startX = e.clientX; startY = e.clientY;
+      startBottom = Number(appState.subStyle.bottomPct ?? 12);
+      startPosX = Number(appState.subStyle.posX ?? 50);
+      dragDx = 0; dragDy = 0;
+    };
+
+    const handleSubMove = (e) => {
+      if (!subPointers.has(e.pointerId)) return;
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+      subPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (mode === 'pinch' && subPointers.size >= 2) {
+        const pts = [...subPointers.values()];
+        const nowDist = Math.max(12, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+        pinchFactor = Math.max(0.45, Math.min(2.4, nowDist / startPinchDistance));
+        const livePx = Math.max(14, Math.min(56, Math.round(startFontSize * pinchFactor)));
+        // Instant synchronous GPU compositor write — zero frame lag!
+        subtitleBox.style.transform = `translate3d(0,0,0) scale(${pinchFactor.toFixed(3)})`;
+        showSubPill(`Size ${livePx}px`);
+      } else if (mode === 'drag' && subPointers.size === 1) {
+        dragDx = e.clientX - startX;
+        dragDy = e.clientY - startY;
+        const vp = $('video-viewport');
+        const nextY = Math.max(3, Math.min(82, Math.round(startBottom - (dragDy / Math.max(220, vp.clientHeight)) * 100)));
+        const nextX = Math.max(10, Math.min(90, Math.round(startPosX + (dragDx / Math.max(260, vp.clientWidth)) * 100)));
+        subtitleBox.style.transform = `translate3d(${dragDx.toFixed(1)}px,${dragDy.toFixed(1)}px,0)`;
+        showSubPill(`X ${nextX}% • Y ${nextY}%`);
+      }
+    };
+
+    const handleSubEnd = (e) => {
+      if (!subPointers.has(e.pointerId)) return;
+      e.stopPropagation();
+      subPointers.delete(e.pointerId);
+      try { subtitleBox.releasePointerCapture(e.pointerId); } catch {}
+      if (mode === 'pinch') {
+        commitCurrentGesture();
+        mode = 'idle';
+        for (const id of subPointers.keys()) { try { subtitleBox.releasePointerCapture(id); } catch {} }
+        subPointers.clear();
+        isSubtitleGestureActive = false;
+      } else if (mode === 'drag') {
+        commitCurrentGesture();
+        mode = 'idle';
+        isSubtitleGestureActive = subPointers.size > 0;
+      } else if (subPointers.size === 0) {
+        isSubtitleGestureActive = false;
+      }
+    };
+
+    // Coordinate with gestures.js when 2nd touch lands outside the narrow caption text strip!
+    forwardSubtitlePointer = (type, e) => {
+      if (type === 'down') handleSubDown(e);
+      else if (type === 'move') handleSubMove(e);
+      else handleSubEnd(e);
+    };
+
+    subtitleBox.addEventListener('pointerdown', handleSubDown);
+    window.addEventListener('pointermove', handleSubMove, { passive: false });
+    window.addEventListener('pointerup', handleSubEnd);
+    window.addEventListener('pointercancel', handleSubEnd);
+    subtitleBox.addEventListener('wheel', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      appState.subStyle.size = Math.max(14, Math.min(56, appState.subStyle.size + (e.deltaY < 0 ? 2 : -2)));
+      applySubtitleStyle();
+      syncSubDrawerSliders();
+      showSubPill(`Size ${appState.subStyle.size}px`);
+      persistState();
+    }, { passive: false });
+  }
+
+  // Interactive titlebar: OS window title tracks Now Playing; player HUD remains clean.
+  // Timeline Scrubber
   { const sb=$('seekbar'),tip=$('seek-hover-tip');let d=false;const c=x=>{const r=sb.getBoundingClientRect();return Math.max(0,Math.min(1,(x-r.left)/Math.max(1,r.width)));}; sb.addEventListener('pointerdown',e=>{d=true;sb.setPointerCapture(e.pointerId);if(isFinite(videoEl.duration))videoEl.currentTime=c(e.clientX)*videoEl.duration;}); sb.addEventListener('pointermove',e=>{const f=c(e.clientX);tip.style.left=`${f*100}%`;if(isFinite(videoEl.duration))tip.textContent=fmtTime(f*videoEl.duration);if(d&&isFinite(videoEl.duration))videoEl.currentTime=f*videoEl.duration;}); sb.addEventListener('pointerup',()=>{d=false;}); }
 
-  let lastSubHtml = '', lastSavedSec = -1;
+  let lastSubHtml = '';
   videoEl.addEventListener('timeupdate', () => {
     const cur = videoEl.currentTime || 0, dur = isFinite(videoEl.duration) ? videoEl.duration : 0;
-    // ZERO DOM WORK WHILE HUD IS HIDDEN (99% of movie playback!)
     const hudVisible = !playerStage.classList.contains('hud-hidden');
     if (hudVisible) syncTimelineHud(cur, dur);
     if (miniPiPActive && dur > 0) $('pip-progress-fill').style.width = `${((cur / dur) * 100).toFixed(1)}%`;
     if (bgVideoAudioActive) $('bg-audio-time').textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
     if (dur > 0) {
       const whole = Math.floor(cur);
-      if (currentItem && whole > 0 && whole !== lastSavedSec && whole % 15 === 0) { lastSavedSec = whole; appState.resumeMap[currentItem.id] = { time: cur, duration: dur }; persistState(); }
+      // Save resume point every 3 seconds so reopening NEVER jumps back to Ep 1 / 00:00!
+      if (currentItem && whole > 0 && whole !== lastSavedSec && whole % 3 === 0) {
+        lastSavedSec = whole;
+        appState.resumeMap[currentItem.id] = { time: cur, duration: dur };
+        recordLastPlayed(currentItem, cur);
+        persistState();
+      }
     }
     if (pState.abA !== null && pState.abB !== null && cur >= pState.abB) videoEl.currentTime = pState.abA;
     if (appState.subStyle.enabled && pState.activeSubIds.length) {
       const adj = cur * (appState.subStyle.speedFactor || 1.0), parts = [];
-      pState.activeSubIds.forEach((id, idx) => { const cues = pState.parsedSubMap.get(id); if (!cues) return; const l = AetherisSubtitles.findActive(cues, adj, appState.subStyle.offsetSec).map(x => x.html).join('<br>'); if (l) parts.push(idx === 0 ? `<div>${l}</div>` : `<div class="sub-line-secondary">${l}</div>`); });
+      pState.activeSubIds.forEach((id, idx) => { const cues = pState.parsedSubMap.get(id); if (!cues) return; const l = AetherisSubtitles.findActive(cues, adj, appState.subStyle.offsetSec).map(x => x.html).join('<br>'); if (l) parts.push(idx === 0 ? `<div>${l}</div>` : `<div class="sub-line-secondary" style="color:${esc(appState.subStyle.secondaryColor||'#ffe066')}">${l}</div>`); });
       const html = parts.join(''); if (html !== lastSubHtml) { lastSubHtml = html; subtitleBox.innerHTML = html; }
     } else if (lastSubHtml) { lastSubHtml = ''; subtitleBox.innerHTML = ''; }
   });
+  videoEl.addEventListener('seeked', () => {
+    if (currentItem && isFinite(videoEl.duration)) {
+      appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration };
+      recordLastPlayed(currentItem, videoEl.currentTime);
+      persistState();
+    }
+  });
   videoEl.addEventListener('play', () => { updateVideoPlayButtons(); scheduleHudAutoHide(); });
-  videoEl.addEventListener('pause', updateVideoPlayButtons);
-  videoEl.addEventListener('ended', () => { if (pState.sleepEndOfVideo) { pState.sleepEndOfVideo = false; return; } if (currentQueue.length > 1 && currentQueueIndex < currentQueue.length - 1) playNextVideo(); });
+  videoEl.addEventListener('pause', () => {
+    updateVideoPlayButtons();
+    if (currentItem && isFinite(videoEl.duration) && videoEl.currentTime > 1) {
+      appState.resumeMap[currentItem.id] = { time: videoEl.currentTime, duration: videoEl.duration };
+      recordLastPlayed(currentItem, videoEl.currentTime);
+      flushPersistState();
+    }
+  });
+  videoEl.addEventListener('ended', () => { if (pState.sleepEndOfVideo) { pState.sleepEndOfVideo = false; $('sleep-pill').classList.remove('active'); toast('Sleep timer ended playback 🌙'); return; } if (currentQueue.length > 1 && currentQueueIndex < currentQueue.length - 1) playNextVideo(); });
 
-  // ---- BUTTON WIRING ----
-  $('btn-toggle-sidebar').onclick = () => { appState.sidebarCollapsed = !appState.sidebarCollapsed; applySidebarCollapsed(); persistState(); };
+  // ---- BUTTON WIRING + FLICKER-FREE SIDEBAR HOVER ENGINE ----
+  const sidebarEl = $('sidebar');
+  $('btn-toggle-sidebar').onclick = () => {
+    appState.sidebarCollapsed = !appState.sidebarCollapsed;
+    if (appState.sidebarCollapsed) {
+      // Immediately collapse right under the cursor & wait for leave before hovering expands again!
+      suppressSidebarHoverUntilLeave = true;
+      sidebarEl.classList.remove('hover-expanded');
+    } else {
+      suppressSidebarHoverUntilLeave = false;
+    }
+    applySidebarCollapsed();
+    persistState();
+  };
+  sidebarEl.addEventListener('pointerenter', () => {
+    if (!appState.sidebarCollapsed || !appState.sidebarAutoExpandOnHover || suppressSidebarHoverUntilLeave) return;
+    clearTimeout(sidebarHoverLeaveTimer);
+    clearTimeout(sidebarHoverEnterTimer);
+    sidebarHoverEnterTimer = setTimeout(() => {
+      if (appState.sidebarCollapsed && appState.sidebarAutoExpandOnHover && !suppressSidebarHoverUntilLeave) {
+        sidebarEl.classList.add('hover-expanded');
+      }
+    }, 65);
+  });
+  sidebarEl.addEventListener('pointerleave', () => {
+    suppressSidebarHoverUntilLeave = false;
+    clearTimeout(sidebarHoverEnterTimer);
+    clearTimeout(sidebarHoverLeaveTimer);
+    sidebarHoverLeaveTimer = setTimeout(() => {
+      sidebarEl.classList.remove('hover-expanded');
+    }, 150);
+  });
+  $('btn-cmd-palette')?.addEventListener('click', openCommandPalette);
   document.querySelectorAll('.theme-orb').forEach(b => b.onclick = () => applyTheme(b.dataset.themePick, true));
   document.querySelectorAll('#sidebar .nav-item[data-view]').forEach(b => b.onclick = () => navigateTo(b.dataset.view, null, true));
 
@@ -1867,7 +2892,7 @@
 
   $('btn-player-back').onclick = () => closeVideoPlayer(false);
   $('btn-bg-audio').onclick = () => closeVideoPlayer(true);
-  $('btn-detach-overlay').onclick = () => detachedOverlay.detach(appState.detachedShape || 'curved');
+  $('btn-detach-overlay').onclick = () => detachedOverlay.detach(appState.detachedShape || 'curved', { item: currentItem, queue: currentQueue });
   $('btn-record-session').onclick = openRecordStartPicker;
   $('bg-play-btn').onclick = () => bgVideoAudioActive ? toggleVideoPlay() : toggleMusicPlay();
   $('bg-prev-btn').onclick = () => bgVideoAudioActive ? playPrevVideo() : playPrevMusic();
@@ -1897,6 +2922,82 @@
   $('btn-fullscreen').onclick = toggleFullscreen;
   $('modal-backdrop').addEventListener('click', e => { if (e.target === $('modal-backdrop')) { $('modal-backdrop').classList.remove('open'); endVideoHalt('modal'); } });
 
+  // ---- COMMAND PALETTE (CTRL+K — MANDATORY SMART UPGRADE!) ----
+  let cmdIndex = 0, cmdFiltered = [];
+  function buildCommandItems() {
+    const items = [];
+    const pub = getVisibleMedia(false);
+    // Quick navigation & smart actions
+    items.push(
+      { group:'Action', label:'Open Media File(s)', sub:'Ctrl+O', icon:'openFile', run: triggerFilePicker },
+      { group:'Action', label:'Toggle Collapse / Expand Sidebar', sub: appState.sidebarCollapsed ? 'Expand' : 'Collapse', icon:'panel', run: () => $('btn-toggle-sidebar').click() },
+      { group:'Action', label:`Sidebar Auto-Expand on Hover: ${appState.sidebarAutoExpandOnHover ? 'ON' : 'OFF'}`, sub:'Toggle', icon:'sliders', run: () => { appState.sidebarAutoExpandOnHover = !appState.sidebarAutoExpandOnHover; applySidebarCollapsed(); persistState(); toast(`Hover auto-expand: ${appState.sidebarAutoExpandOnHover ? 'ON' : 'OFF'}`); } },
+      { group:'Action', label:'Cycle Theme', sub:appState.theme, icon:'grid', run: cycleTheme },
+      { group:'View', label:'Folders Library', sub:'View', icon:'folder', run: () => navigateTo('folders') },
+      { group:'View', label:'All Videos', sub:'View', icon:'video', run: () => navigateTo('videos') },
+      { group:'View', label:'Music & Sonic Core', sub:'View', icon:'music', run: () => navigateTo('audio') },
+      { group:'View', label:'Favorites & Recorded Clips', sub:'View', icon:'star', run: () => navigateTo('playlists') },
+      { group:'View', label:'Privacy Vault', sub:'View', icon:'shield', run: () => navigateTo('vault') },
+      { group:'View', label:'Settings Studio', sub:'Ctrl+,', icon:'settings', run: () => navigateTo('settings') },
+      { group:'View', label:'About Owner & GitHub Repos', sub:`v${appVersionLabel}`, icon:'user', run: () => navigateTo('about') }
+    );
+    if (playerOpen) {
+      items.push(
+        { group:'Player', label:`Add Scene Bookmark @ ${fmtTime(videoEl.currentTime||0)}`, sub:'Shift+B', icon:'bookmark', run: () => addSceneBookmark() },
+        { group:'Player', label:'Open Advanced Subtitle Studio', sub:'Subs', icon:'subs', run: () => openDrawer('subs') },
+        { group:'Player', label:'Sleep Timer: 15 Minutes', sub:'Timer', icon:'moon', run: () => setSleepTimer(15) },
+        { group:'Player', label:'Sleep Timer: End of Episode', sub:'Timer', icon:'moon', run: () => setSleepTimer(-1) }
+      );
+    }
+    // Library media
+    for (const m of pub) {
+      items.push({ group: m.kind === 'audio' ? 'Music' : 'Video', label: m.title, sub: m.folderName || m.ext, icon: m.kind === 'audio' ? 'music' : 'video', run: () => { if (playerOpen && currentItem?.id !== m.id) closeVideoPlayer(false); launchMediaItem(m, pub.filter(x => x.folder === m.folder && x.kind === m.kind).sort((a,b)=>naturalCompare(a.name,b.name))); } });
+    }
+    // Themes
+    for (const t of TH.LIST) {
+      items.push({ group:'Theme', label:`Theme: ${t.name}`, sub:t.desc || '', icon:'shapes', run: () => applyTheme(t.id, true) });
+    }
+    // GitHub Repos
+    const repos = Array.isArray(githubRepoCache) && githubRepoCache.length ? githubRepoCache : DEFAULT_GITHUB_REPOS;
+    for (const r of repos) {
+      const url = r.html_url || `https://github.com/Almuarif17/${r.name}`;
+      items.push({ group:'GitHub', label:r.name, sub:r.language || 'Repository', icon:'external', run: () => { if (isDesktop && desktop.openExternalUrl) desktop.openExternalUrl(url); else window.open(url, '_blank', 'noopener,noreferrer'); } });
+    }
+    return items;
+  }
+  function renderCommandResults() {
+    const q = ($('cmd-palette-input')?.value || '').trim().toLowerCase();
+    const all = buildCommandItems();
+    cmdFiltered = all.filter(it => !q || it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q)).slice(0, 40);
+    if (cmdIndex >= cmdFiltered.length) cmdIndex = 0;
+    const host = $('cmd-palette-results');
+    host.innerHTML = cmdFiltered.map((it, i) => `<button class="cmd-item ${i===cmdIndex?'selected':''}" data-cmd-idx="${i}">
+      ${ico(it.icon, 'sm')}
+      <span style="font-size:13px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.label)}</span>
+      <span class="cmd-item-sub mono">${esc(it.group)} • ${esc(it.sub)}</span>
+    </button>`).join('') || '<div class="cmd-empty">No matching command, media, theme, or repository.</div>';
+    host.querySelectorAll('[data-cmd-idx]').forEach(btn => btn.onclick = () => {
+      const item = cmdFiltered[Number(btn.dataset.cmdIdx)];
+      closeCommandPalette();
+      if (item) item.run();
+    });
+  }
+  function openCommandPalette() {
+    $('cmd-palette-backdrop').classList.add('open');
+    const inp = $('cmd-palette-input'); inp.value = ''; cmdIndex = 0;
+    renderCommandResults();
+    setTimeout(() => inp.focus(), 10);
+  }
+  function closeCommandPalette() { $('cmd-palette-backdrop').classList.remove('open'); }
+  $('cmd-palette-backdrop').addEventListener('click', e => { if (e.target === $('cmd-palette-backdrop')) closeCommandPalette(); });
+  $('cmd-palette-input').addEventListener('input', () => { cmdIndex = 0; renderCommandResults(); });
+  $('cmd-palette-input').addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); closeCommandPalette(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); cmdIndex = Math.min(cmdFiltered.length - 1, cmdIndex + 1); renderCommandResults(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); cmdIndex = Math.max(0, cmdIndex - 1); renderCommandResults(); }
+    else if (e.key === 'Enter' && cmdFiltered[cmdIndex]) { e.preventDefault(); const it = cmdFiltered[cmdIndex]; closeCommandPalette(); it.run(); }
+  });
+
   // ---- GLOBAL KEYBOARD ENGINE ----
   document.addEventListener('keydown', e => {
     const combo = encodeKeyEvent(e); if (!combo) return;
@@ -1910,6 +3011,8 @@
       recordingAction = null; persistState(); renderSettingsView(); return;
     }
     const kb = appState.keybindings;
+    if (combo === (kb.cmdPalette || 'Ctrl+KeyK')) { e.preventDefault(); $('cmd-palette-backdrop').classList.contains('open') ? closeCommandPalette() : openCommandPalette(); return; }
+    if ($('cmd-palette-backdrop').classList.contains('open')) return;
     if (combo === kb.openFile) { e.preventDefault(); triggerFilePicker(); return; }
     if (combo === kb.openFolder) { e.preventDefault(); triggerFolderPicker(); return; }
     if (combo === kb.closeApp) { e.preventDefault(); if (playerOpen) closeVideoPlayer(false); else if (musicStageOpen) closeMusicStage(); else if (isDesktop) desktop.close(); return; }
@@ -1918,6 +3021,7 @@
     if (combo === kb.openStream) { e.preventDefault(); if (playerOpen) closeVideoPlayer(false); if (musicStageOpen) closeMusicStage(); navigateTo('stream'); return; }
 
     if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)) return;
+    if (combo === (kb.addBookmark || 'Shift+KeyB') && playerOpen) { e.preventDefault(); addSceneBookmark(); return; }
     if (e.code === 'Backspace') { e.preventDefault(); goBack(); return; }
     if (combo === kb.cycleTheme) { e.preventDefault(); cycleTheme(); return; }
     if (musicStageOpen) {

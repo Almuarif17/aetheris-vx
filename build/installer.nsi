@@ -3,7 +3,9 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "Aetheris VX"
-!define APP_VERSION "2.4.0"
+!ifndef APP_VERSION
+  !define APP_VERSION "2.5.0"
+!endif
 !define APP_PUBLISHER "Aetheris Labs"
 !define APP_EXE "Aetheris VX.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherisVX"
@@ -98,7 +100,7 @@ Section "Install ${APP_NAME}" SecMain
   WriteRegStr HKCU "Software\Classes\.ogg\OpenWithProgids" "AetherisVX.Media" ""
   WriteRegStr HKCU "Software\Classes\.opus\OpenWithProgids" "AetherisVX.Media" ""
 
-  ; Aetheris VX obfuscated Privacy Vault extension (.avxv)
+  ; Exclusive Aetheris VX Encrypted Vault Extension (.avxv)
   WriteRegStr HKCU "Software\Classes\.avxv" "" "AetherisVX.Vault"
   WriteRegStr HKCU "Software\Classes\AetherisVX.Vault" "" "Aetheris VX Protected Vault File"
   WriteRegStr HKCU "Software\Classes\AetherisVX.Vault\DefaultIcon" "" "$INSTDIR\app.ico,0"

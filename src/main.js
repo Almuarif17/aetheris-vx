@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, screen, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 const crypto = require('crypto');
 const { Transform } = require('stream');
 const embeddedSubs = require('./embedded-subs');
@@ -121,7 +123,7 @@ let isMiniPiP = false;
 let initialFiles = [];
 
 let lanServer = null;
-let lanInfo = { active: false, url: '', folder: '', uploaded: [] };
+let lanInfo = { active: false, url: '', folder: '', uploaded: [], sharedFiles: [] };
 
 function getUnpackedDemoDir() {
   const packed = path.join(process.resourcesPath || '', 'app.asar.unpacked', 'demo');
@@ -144,20 +146,13 @@ function extractMediaArgs(argv) {
 }
 
 function resolveFfmpegBinary(overridePath) {
-  const candidates = [];
-  if (overridePath && fs.existsSync(overridePath)) candidates.push(overridePath);
-  if (customFfmpegPath && fs.existsSync(customFfmpegPath)) candidates.push(customFfmpegPath);
-  candidates.push('ffmpeg');
-  if (process.platform === 'win32') {
-    candidates.push(
-      'C:\\ffmpeg\\bin\\ffmpeg.exe',
-      path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe')
-    );
-  }
-  for (const bin of candidates) {
-    if (!bin) continue;
-    try { execFileSync(bin, ['-version'], { stdio: 'ignore', timeout: 2000 }); return bin; } catch {}
-  }
+  // Pure path lookup — never spawn a blocking child process just to probe a codec binary.
+  const binName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const candidates = [overridePath, customFfmpegPath];
+  if (process.platform === 'win32') candidates.push('C:\\ffmpeg\\bin\\ffmpeg.exe', path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe'));
+  for (const dir of dirs) candidates.push(path.join(dir, binName));
+  for (const bin of candidates) if (bin && fs.existsSync(bin)) return bin;
   return null;
 }
 
@@ -263,43 +258,6 @@ function getLocalLanIP() {
   return '127.0.0.1';
 }
 
-function scanDirectoryRecursive(dirPath, maxDepth = 4, depth = 0, results = []) {
-  if (depth > maxDepth || !fs.existsSync(dirPath)) return results;
-  let entries = [];
-  try { entries = fs.readdirSync(dirPath, { withFileTypes: true }); } catch { return results; }
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name === '$RECYCLE.BIN' || entry.name === 'System Volume Information') continue;
-    const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      scanDirectoryRecursive(full, maxDepth, depth + 1, results);
-    } else if (entry.isFile()) {
-      const ext = path.extname(entry.name).toLowerCase();
-      const isVideo = VIDEO_EXTS.has(ext);
-      const isAudio = AUDIO_EXTS.has(ext);
-      if (isVideo || isAudio) {
-        try {
-          const st = fs.statSync(full);
-          const token = registerMediaToken(full);
-          results.push({
-            id: crypto.createHash('md5').update(full).digest('hex'),
-            name: entry.name,
-            title: entry.name.replace(/\.[^.]+$/, ''),
-            path: full,
-            previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${token}&mode=HW`,
-            folder: path.dirname(full),
-            folderName: path.basename(path.dirname(full)) || path.dirname(full),
-            ext: ext.replace('.', '').toUpperCase(),
-            kind: isVideo ? 'video' : 'audio',
-            size: st.size,
-            mtime: st.mtimeMs
-          });
-        } catch {}
-      }
-    }
-  }
-  return results;
-}
-
 function emitUpdateStatus(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updater:status', payload);
 }
@@ -381,8 +339,23 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// ---- UPDATER IPC ----
+// ---- UPDATER & APP META IPC ----
 ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('app:meta', () => {
+  let feedUrl = 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/';
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    if (pkg.build?.publish?.[0]?.url) feedUrl = pkg.build.publish[0].url;
+  } catch {}
+  return {
+    name: 'Aetheris VX',
+    version: app.getVersion(),
+    repo: 'Almuarif17/aetheris-vx',
+    repoUrl: 'https://github.com/Almuarif17/aetheris-vx',
+    releaseUrl: 'https://github.com/Almuarif17/aetheris-vx/releases/latest',
+    feedUrl
+  };
+});
 ipcMain.handle('updater:check', async (_, feedUrl) => {
   if (!autoUpdater) return { ok: false, message: 'Updater unavailable' };
   const cleanUrl = String(feedUrl || 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/').trim();
@@ -408,6 +381,33 @@ ipcMain.handle('updater:download', async () => { if (!autoUpdater) return false;
 ipcMain.handle('updater:install', () => { if (autoUpdater) autoUpdater.quitAndInstall(false, true); });
 
 // ---- WINDOW IPC ----
+ipcMain.handle('fs:copy-paths-to-clipboard', (_, paths) => {
+  const safePaths = Array.isArray(paths) ? paths.filter(p => typeof p === 'string' && p.length < 4096) : [];
+  if (!safePaths.length) return false;
+  clipboard.writeText(safePaths.join('\n'));
+  return true;
+});
+ipcMain.handle('fs:copy-file-objects', async (_, paths) => {
+  const safePaths = Array.isArray(paths) ? paths.filter(p => typeof p === 'string' && fs.existsSync(p)) : [];
+  if (!safePaths.length) return { ok: false, reason: 'no-files' };
+  if (process.platform === 'win32') {
+    try {
+      const escaped = safePaths.map(p => `'${p.replace(/'/g, "''")}'`).join(',');
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -LiteralPath @(${escaped})`], { timeout: 6000 });
+      return { ok: true, mode: 'file-drop' };
+    } catch {}
+  }
+  clipboard.writeText(safePaths.join('\n'));
+  return { ok: true, mode: 'paths' };
+});
+ipcMain.handle('shell:open-external', async (_, rawUrl) => {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    if (!['https:', 'http:', 'mailto:'].includes(u.protocol)) return false;
+    await shell.openExternal(u.toString());
+    return true;
+  } catch { return false; }
+});
 ipcMain.handle('win:set-titlebar-theme', (_, { color, symbolColor, title }) => {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (title) mainWindow.setTitle(String(title));
@@ -492,34 +492,53 @@ ipcMain.handle('dialog:pick-codec', async () => {
   return customFfmpegPath;
 });
 
-async function scanDirectoryAsync(dirPath, maxDepth = 4, depth = 0, results = []) {
-  if (depth > maxDepth) return results;
-  let entries = [];
-  try { entries = await fs.promises.readdir(dirPath, { withFileTypes: true }); } catch { return results; }
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name === '$RECYCLE.BIN' || entry.name === 'System Volume Information') continue;
-    const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      await scanDirectoryAsync(full, maxDepth, depth + 1, results);
-    } else if (entry.isFile()) {
-      const ext = path.extname(entry.name).toLowerCase();
-      const isVideo = VIDEO_EXTS.has(ext), isAudio = AUDIO_EXTS.has(ext);
-      if (isVideo || isAudio) {
-        try {
-          const st = await fs.promises.stat(full);
-          const token = registerMediaToken(full, st.size);
-          results.push({
-            id: crypto.createHash('md5').update(full).digest('hex'),
-            name: entry.name, title: entry.name.replace(/\.[^.]+$/, ''),
-            path: full, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${token}&mode=HW`,
-            folder: path.dirname(full), folderName: path.basename(path.dirname(full)) || path.dirname(full),
-            ext: ext.replace('.', '').toUpperCase(), kind: isVideo ? 'video' : 'audio',
-            size: st.size, mtime: st.mtimeMs
-          });
-        } catch {}
+async function scanDirectoryAsync(rootPath, maxDepth = 4) {
+  // Bounded parallel breadth-first scan: responsive during large-library imports without
+  // flooding the disk with thousands of simultaneous metadata requests.
+  const results = [];
+  const queue = [{ path: rootPath, depth: 0 }];
+  let cursor = 0;
+  const workerCount = Math.min(4, Math.max(1, os.cpus().length - 1));
+
+  const worker = async () => {
+    while (cursor < queue.length) {
+      const job = queue[cursor++];
+      let entries = [];
+      try { entries = await fs.promises.readdir(job.path, { withFileTypes: true }); } catch { continue; }
+      const media = [];
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || entry.name === '$RECYCLE.BIN' || entry.name === 'System Volume Information') continue;
+        const full = path.join(job.path, entry.name);
+        if (entry.isDirectory() && job.depth < maxDepth) queue.push({ path: full, depth: job.depth + 1 });
+        else if (entry.isFile()) {
+          const ext = path.extname(entry.name).toLowerCase();
+          if (VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext)) media.push({ entry, full, ext });
+        }
+      }
+
+      // Keep metadata I/O in small batches; never block the Electron main event loop.
+      for (let i = 0; i < media.length; i += 32) {
+        const batch = media.slice(i, i + 32);
+        const rows = await Promise.all(batch.map(async ({ entry, full, ext }) => {
+          try {
+            const st = await fs.promises.stat(full);
+            const token = registerMediaToken(full, st.size);
+            return {
+              id: crypto.createHash('md5').update(full).digest('hex'),
+              name: entry.name, title: entry.name.replace(/\.[^.]+$/, ''),
+              path: full, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${token}&mode=HW`,
+              folder: path.dirname(full), folderName: path.basename(path.dirname(full)) || path.dirname(full),
+              ext: ext.slice(1).toUpperCase(), kind: VIDEO_EXTS.has(ext) ? 'video' : 'audio',
+              size: st.size, mtime: st.mtimeMs
+            };
+          } catch { return null; }
+        }));
+        for (const row of rows) if (row) results.push(row);
       }
     }
-  }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return results;
 }
 
@@ -536,16 +555,16 @@ ipcMain.handle('fs:read-text', async (_, filePath) => {
   if (!filePath) return null;
   try { return await fs.promises.readFile(filePath, 'utf8'); } catch { return null; }
 });
-ipcMain.handle('fs:find-subs', (_, videoPath) => {
-  if (!videoPath || !fs.existsSync(videoPath)) return [];
-  const dir = path.dirname(videoPath), base = path.basename(videoPath, path.extname(videoPath)).toLowerCase(), subs = [];
+ipcMain.handle('fs:find-subs', async (_, videoPath) => {
+  if (!videoPath) return [];
+  const dir = path.dirname(videoPath), base = path.basename(videoPath, path.extname(videoPath)).toLowerCase();
   try {
-    for (const name of fs.readdirSync(dir)) {
+    const names = await fs.promises.readdir(dir);
+    return names.filter(name => {
       const ext = path.extname(name).toLowerCase();
-      if (SUB_EXTS.has(ext) && name.toLowerCase().startsWith(base)) subs.push({ name, path: path.join(dir, name), ext: ext.slice(1).toUpperCase(), embedded: false });
-    }
-  } catch {}
-  return subs;
+      return SUB_EXTS.has(ext) && name.toLowerCase().startsWith(base);
+    }).map(name => ({ name, path: path.join(dir, name), ext: path.extname(name).slice(1).toUpperCase(), embedded: false }));
+  } catch { return []; }
 });
 
 // Non-blocking Async Embedded Subtitles IPC (ZERO Main-Process freezing!)
@@ -556,10 +575,14 @@ ipcMain.handle('media:extract-embedded-sub', async (_, { videoPath, track }) => 
   return embeddedSubs.extractEmbeddedSubtitle(videoPath, track, resolveFfmpegBinary());
 });
 
-ipcMain.handle('media:stream-url', (_, { filePath, mode }) => {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  const token = registerMediaToken(filePath);
-  return `http://127.0.0.1:${mediaServerPort}/stream?t=${token}&mode=${encodeURIComponent(mode === 'TRANSCODE' ? 'TRANSCODE' : (mode || 'HW'))}`;
+ipcMain.handle('media:stream-url', async (_, { filePath, mode }) => {
+  if (!filePath) return null;
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile()) return null;
+    const token = registerMediaToken(filePath, stat.size);
+    return `http://127.0.0.1:${mediaServerPort}/stream?t=${token}&mode=${encodeURIComponent(mode === 'TRANSCODE' ? 'TRANSCODE' : (mode || 'HW'))}`;
+  } catch { return null; }
 });
 ipcMain.handle('media:probe-codec', (_, customPath) => {
   if (customPath) customFfmpegPath = customPath;
@@ -567,36 +590,67 @@ ipcMain.handle('media:probe-codec', (_, customPath) => {
   return { available: Boolean(bin), path: bin || '' };
 });
 
+ipcMain.handle('media:probe-file', async (_, filePath) => {
+  if (!filePath) return null;
+  let stat;
+  try { stat = await fs.promises.stat(filePath); } catch { return null; }
+  const result = { path:filePath, size:stat.size, created:stat.birthtimeMs, modified:stat.mtimeMs, ext:path.extname(filePath).slice(1).toUpperCase(), duration:0, format:'', bitRate:0, videoCodec:'', audioCodec:'', width:0, height:0, channels:0, sampleRate:0 };
+  const ff = resolveFfmpegBinary(customFfmpegPath);
+  if (!ff) return result;
+  let probe = ff;
+  if (path.isAbsolute(ff)) probe = path.join(path.dirname(ff), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+  else probe = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
+  try {
+    const { stdout } = await execFileAsync(probe, [
+      '-v','error','-show_entries',
+      'format=format_name,duration,bit_rate:stream=codec_type,codec_name,width,height,bit_rate,channels,sample_rate',
+      '-of','json',filePath
+    ], { encoding:'utf8', timeout:4500, maxBuffer:2*1024*1024 });
+    const j = JSON.parse(stdout || '{}'), f = j.format || {};
+    result.format = f.format_name || '';
+    result.duration = Number(f.duration) || 0;
+    result.bitRate = Number(f.bit_rate) || 0;
+    for (const st of j.streams || []) {
+      if (st.codec_type === 'video' && !result.videoCodec) { result.videoCodec=st.codec_name||''; result.width=Number(st.width)||0; result.height=Number(st.height)||0; if (!result.bitRate) result.bitRate=Number(st.bit_rate)||0; }
+      else if (st.codec_type === 'audio' && !result.audioCodec) { result.audioCodec=st.codec_name||''; result.channels=Number(st.channels)||0; result.sampleRate=Number(st.sample_rate)||0; if (!result.bitRate) result.bitRate=Number(st.bit_rate)||0; }
+    }
+  } catch {}
+  return result;
+});
+
 ipcMain.handle('app:relaunch', () => {
   app.relaunch();
   app.exit(0);
 });
 
-ipcMain.handle('media:demos', () => {
+ipcMain.handle('media:demos', async () => {
   const demoDir = getUnpackedDemoDir();
   const defs = [
     { file: 'Aetheris_3D_Showcase_1080p.mp4', title: 'Aetheris 3D Showcase', kind: 'video', res: '1080p', dur: 24, thumb: 'Aetheris_3D_Showcase_1080p.jpg' },
-    { file: 'Prism_Nebula_Motion.mp4',        title: 'Prism Nebula Motion',  kind: 'video', res: 'HD',    dur: 14 },
-    { file: 'Solaris_Calibration_HDR.mp4',    title: 'Solaris Calibration HDR', kind: 'video', res: 'HD', dur: 14 },
-    { file: 'Midnight_Plasma_Pulse.mp3',      title: 'Midnight Plasma Pulse', artist: 'Aetheris Sonic Core', album: 'Obsidian Sessions', kind: 'audio', res: 'MP3 192k', dur: 36 },
-    { file: 'Astral_Prism_Drift.mp3',         title: 'Astral Prism Drift',    artist: 'Aetheris Sonic Core', album: 'Obsidian Sessions', kind: 'audio', res: 'MP3 192k', dur: 32 }
+    { file: 'Prism_Nebula_Motion.mp4', title: 'Prism Nebula Motion', kind: 'video', res: 'HD', dur: 14 },
+    { file: 'Solaris_Calibration_HDR.mp4', title: 'Solaris Calibration HDR', kind: 'video', res: 'HD', dur: 14 },
+    { file: 'Midnight_Plasma_Pulse.mp3', title: 'Midnight Plasma Pulse', artist: 'Aetheris Sonic Core', album: 'Obsidian Sessions', kind: 'audio', res: 'MP3 192k', dur: 36 },
+    { file: 'Astral_Prism_Drift.mp3', title: 'Astral Prism Drift', artist: 'Aetheris Sonic Core', album: 'Obsidian Sessions', kind: 'audio', res: 'MP3 192k', dur: 32 }
   ];
   const out = [];
   for (const d of defs) {
     const vp = path.join(demoDir, d.file);
-    if (!fs.existsSync(vp)) continue;
-    const st = fs.statSync(vp);
-    const tok = registerMediaToken(vp);
-    const thumbPath = d.thumb ? path.join(demoDir, d.thumb) : '';
-    out.push({
-      id: 'demo-' + d.file, name: d.file, title: d.title,
-      artist: d.artist || '', album: d.album || '',
-      path: vp, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${tok}&mode=HW`,
-      folder: demoDir, folderName: d.kind === 'audio' ? 'Aetheris Sonic Sessions' : 'Aetheris Showcase',
-      ext: path.extname(d.file).slice(1).toUpperCase(), kind: d.kind,
-      size: st.size, mtime: st.mtimeMs, duration: d.dur, resolution: d.res, isDemo: true,
-      thumbUrl: thumbPath && fs.existsSync(thumbPath) ? `http://127.0.0.1:${mediaServerPort}/stream?t=${registerMediaToken(thumbPath)}` : ''
-    });
+    try {
+      const st = await fs.promises.stat(vp);
+      const tok = registerMediaToken(vp, st.size);
+      const thumbPath = d.thumb ? path.join(demoDir, d.thumb) : '';
+      let thumbUrl = '';
+      if (thumbPath) {
+        try { const ts = await fs.promises.stat(thumbPath); thumbUrl = `http://127.0.0.1:${mediaServerPort}/stream?t=${registerMediaToken(thumbPath, ts.size)}`; } catch {}
+      }
+      out.push({
+        id: 'demo-' + d.file, name: d.file, title: d.title, artist: d.artist || '', album: d.album || '',
+        path: vp, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${tok}&mode=HW`,
+        folder: demoDir, folderName: d.kind === 'audio' ? 'Aetheris Sonic Sessions' : 'Aetheris Showcase',
+        ext: path.extname(d.file).slice(1).toUpperCase(), kind: d.kind,
+        size: st.size, mtime: st.mtimeMs, duration: d.dur, resolution: d.res, isDemo: true, thumbUrl
+      });
+    } catch {}
   }
   return out;
 });
@@ -608,13 +662,18 @@ ipcMain.handle('fs:rename', (_, { oldPath, newName }) => {
   const np = path.join(path.dirname(oldPath), clean); fs.renameSync(oldPath, np); return np;
 });
 ipcMain.handle('fs:trash', async (_, fp) => { if (!fp || !fs.existsSync(fp)) return false; await shell.trashItem(fp); return true; });
-ipcMain.handle('fs:stats', (_, fp) => { if (!fp || !fs.existsSync(fp)) return null; const st = fs.statSync(fp); return { path: fp, size: st.size, created: st.birthtimeMs, modified: st.mtimeMs, ext: path.extname(fp).slice(1).toUpperCase() }; });
-ipcMain.handle('fs:save-screenshot', (_, { dataUrl, baseName }) => {
-  const dir = path.join(app.getPath('pictures'), 'Aetheris VX'); fs.mkdirSync(dir, { recursive: true });
-  const safe = (baseName || 'frame').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+ipcMain.handle('fs:stats', async (_, fp) => {
+  if (!fp) return null;
+  try { const st = await fs.promises.stat(fp); return { path:fp, size:st.size, created:st.birthtimeMs, modified:st.mtimeMs, ext:path.extname(fp).slice(1).toUpperCase() }; }
+  catch { return null; }
+});
+ipcMain.handle('fs:save-screenshot', async (_, { dataUrl, baseName }) => {
+  const dir = path.join(app.getPath('pictures'), 'Aetheris VX');
+  await fs.promises.mkdir(dir, { recursive:true });
+  const safe = (baseName || 'frame').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,48);
+  const stamp = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
   const out = path.join(dir, `${safe}_${stamp}.png`);
-  fs.writeFileSync(out, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
+  await fs.promises.writeFile(out, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
   return out;
 });
 
@@ -625,27 +684,19 @@ function getRecordingsDir() {
   return dir;
 }
 
-ipcMain.handle('fs:save-recording', (_, { buffer, baseName }) => {
+ipcMain.handle('fs:save-recording', async (_, { buffer, baseName }) => {
   const dir = getRecordingsDir();
-  const safe = (baseName || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 42);
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const fileName = `${safe}_REC_${stamp}.webm`;
-  const out = path.join(dir, fileName);
-  fs.writeFileSync(out, Buffer.from(buffer));
-  const st = fs.statSync(out);
-  const tok = registerMediaToken(out);
-  return {
-    id: crypto.createHash('md5').update(out).digest('hex'),
-    name: fileName, title: fileName.replace(/\.[^.]+$/, ''),
-    path: out, previewUrl: `http://127.0.0.1:${mediaServerPort}/stream?t=${tok}&mode=HW`,
-    folder: dir, folderName: 'Aetheris VX Recordings',
-    ext: 'WEBM', kind: 'video', size: st.size, mtime: st.mtimeMs, isRecording: true
-  };
+  const safe = (baseName || 'clip').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,42);
+  const stamp = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  const fileName = `${safe}_REC_${stamp}.webm`, out = path.join(dir,fileName);
+  await fs.promises.writeFile(out, Buffer.from(buffer));
+  const st = await fs.promises.stat(out), tok = registerMediaToken(out, st.size);
+  return { id:crypto.createHash('md5').update(out).digest('hex'), name:fileName, title:fileName.replace(/\.[^.]+$/,''), path:out, previewUrl:`http://127.0.0.1:${mediaServerPort}/stream?t=${tok}&mode=HW`, folder:dir, folderName:'Aetheris VX Recordings', ext:'WEBM', kind:'video', size:st.size, mtime:st.mtimeMs, isRecording:true };
 });
 
-ipcMain.handle('fs:get-recordings', () => {
+ipcMain.handle('fs:get-recordings', async () => {
   const dir = getRecordingsDir();
-  return scanDirectoryRecursive(dir, 1).map(x => ({ ...x, isRecording: true }));
+  return (await scanDirectoryAsync(dir,1)).map(x => ({ ...x, isRecording:true }));
 });
 
 ipcMain.handle('fs:parental-folders', () => {
@@ -656,36 +707,34 @@ ipcMain.handle('fs:parental-folders', () => {
   return list;
 });
 
-ipcMain.handle('fs:copy-files', (_, { filePaths, destFolder }) => {
-  if (!destFolder || !fs.existsSync(destFolder)) throw new Error('Destination folder not found');
-  const copied = [];
+ipcMain.handle('fs:copy-files', async (_, { filePaths, destFolder }) => {
+  if (!destFolder) throw new Error('Destination folder required');
+  await fs.promises.mkdir(destFolder,{recursive:true});
+  const copied=[];
   for (const src of filePaths || []) {
-    if (!fs.existsSync(src)) continue;
-    let target = path.join(destFolder, path.basename(src));
-    if (fs.existsSync(target)) {
-      const ext = path.extname(src), base = path.basename(src, ext);
-      target = path.join(destFolder, `${base}_copy_${Date.now().toString().slice(-4)}${ext}`);
-    }
-    fs.copyFileSync(src, target);
-    copied.push(target);
+    try {
+      const st=await fs.promises.stat(src); if (!st.isFile()) continue;
+      let target=path.join(destFolder,path.basename(src));
+      try { await fs.promises.access(target); const ext=path.extname(src),base=path.basename(src,ext); target=path.join(destFolder,`${base}_copy_${Date.now().toString().slice(-4)}${ext}`); } catch {}
+      await fs.promises.copyFile(src,target); copied.push(target);
+    } catch {}
   }
   return copied;
 });
 
-ipcMain.handle('fs:move-files', (_, { filePaths, destFolder }) => {
-  if (!destFolder || !fs.existsSync(destFolder)) throw new Error('Destination folder not found');
-  const moved = [];
+ipcMain.handle('fs:move-files', async (_, { filePaths, destFolder }) => {
+  if (!destFolder) throw new Error('Destination folder required');
+  await fs.promises.mkdir(destFolder,{recursive:true});
+  const moved=[];
   for (const src of filePaths || []) {
-    if (!fs.existsSync(src)) continue;
-    let target = path.join(destFolder, path.basename(src));
-    if (path.resolve(src) === path.resolve(target)) continue;
-    if (fs.existsSync(target)) {
-      const ext = path.extname(src), base = path.basename(src, ext);
-      target = path.join(destFolder, `${base}_${Date.now().toString().slice(-4)}${ext}`);
-    }
-    try { fs.renameSync(src, target); }
-    catch { fs.copyFileSync(src, target); fs.unlinkSync(src); }
-    moved.push({ oldPath: src, newPath: target });
+    try {
+      await fs.promises.access(src);
+      let target=path.join(destFolder,path.basename(src));
+      if (path.resolve(src)===path.resolve(target)) continue;
+      try { await fs.promises.access(target); const ext=path.extname(src),base=path.basename(src,ext); target=path.join(destFolder,`${base}_${Date.now().toString().slice(-4)}${ext}`); } catch {}
+      try { await fs.promises.rename(src,target); } catch { await fs.promises.copyFile(src,target); await fs.promises.unlink(src); }
+      moved.push({oldPath:src,newPath:target});
+    } catch {}
   }
   return moved;
 });
@@ -726,21 +775,29 @@ ipcMain.handle('state:load', async () => {
 ipcMain.handle('state:save', async (_, state) => {
   try { if (state && state.customCodecPath) customFfmpegPath = state.customCodecPath; await fs.promises.writeFile(getStateFilePath(), JSON.stringify(state), 'utf8'); return true; } catch { return false; }
 });
+ipcMain.on('state:save-sync', (event, state) => {
+  try { if (state && state.customCodecPath) customFfmpegPath = state.customCodecPath; fs.writeFileSync(getStateFilePath(), JSON.stringify(state), 'utf8'); event.returnValue = true; } catch { event.returnValue = false; }
+});
 
-// ---- LAN Wi-Fi Transfer ----
-ipcMain.handle('lan:start', (_, targetFolder) => {
+// ---- LAN Wi-Fi Transfer (Supports Folder Drop + Direct Selected-File Beam!) ----
+ipcMain.handle('lan:start', (_, arg) => {
   if (lanServer) { try { lanServer.close(); } catch {} lanServer = null; }
+  const targetFolder = typeof arg === 'string' ? arg : (arg && arg.targetFolder);
+  const sharedPaths = (arg && Array.isArray(arg.sharedFiles)) ? arg.sharedFiles.filter(p => typeof p === 'string' && fs.existsSync(p)) : [];
   const dropDir = targetFolder && fs.existsSync(targetFolder) ? targetFolder : path.join(app.getPath('downloads'), 'Aetheris_Transfers');
   fs.mkdirSync(dropDir, { recursive: true });
   return new Promise((resolve) => {
     lanServer = http.createServer((req, res) => {
       if (req.method === 'GET' && req.url === '/') {
         const files = fs.readdirSync(dropDir).filter(f => !f.startsWith('.')).slice(0, 40);
+        const sharedHtml = sharedPaths.map((fp, i) => `<li><a href="/dl-shared/${i}">${path.basename(fp).replace(/[<>&]/g, '')}</a> <span style="opacity:.65;font-size:12px">(Ready to download)</span></li>`).join('');
         const listHtml = files.map(f => `<li><a href="/dl/${encodeURIComponent(f)}">${f.replace(/[<>&]/g, '')}</a></li>`).join('');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aetheris VX — Wi-Fi Drop</title>
-          <style>body{font-family:system-ui;background:#04070f;color:#f0f7ff;padding:24px;max-width:540px;margin:auto}.card{background:#0c1324;border:1px solid #22446e;border-radius:18px;padding:22px}h1{margin:0 0 8px;color:#00e5ff}button{background:linear-gradient(135deg,#00e5ff,#8b5cf6);border:0;color:#04101d;padding:12px 20px;border-radius:11px;font-weight:800;width:100%;margin-top:12px;cursor:pointer}input[type=file]{width:100%;padding:12px;background:#070c18;border:1px dashed #00e5ff66;border-radius:11px;color:#fff}a{color:#00e5ff}</style></head>
-          <body><div class="card"><h1>Aetheris VX • Wi-Fi Drop</h1><p>Send videos or music directly to your Windows 11 PC.</p>
+          <style>body{font-family:system-ui;background:#04070f;color:#f0f7ff;padding:24px;max-width:560px;margin:auto}.card{background:#0c1324;border:1px solid #22446e;border-radius:18px;padding:22px;margin-bottom:16px}h1{margin:0 0 8px;color:#00e5ff}button{background:linear-gradient(135deg,#00e5ff,#8b5cf6);border:0;color:#04101d;padding:12px 20px;border-radius:11px;font-weight:800;width:100%;margin-top:12px;cursor:pointer}input[type=file]{width:100%;padding:12px;background:#070c18;border:1px dashed #00e5ff66;border-radius:11px;color:#fff}a{color:#00e5ff;font-weight:700}li{margin:8px 0}</style></head>
+          <body>
+          ${sharedPaths.length ? `<div class="card"><h1>Shared Media Ready</h1><p>Tap any file below to download straight to this device:</p><ul>${sharedHtml}</ul></div>` : ''}
+          <div class="card"><h1>Aetheris VX • Wi-Fi Drop</h1><p>Send videos or music directly to your Windows 11 PC.</p>
           <input id="f" type="file" multiple><button onclick="go()">Send to PC</button><p id="st"></p><h3>Transfer Folder</h3><ul>${listHtml || '<li>Empty</li>'}</ul></div>
           <script>async function go(){const files=document.getElementById('f').files;const st=document.getElementById('st');for(const file of files){st.textContent='Sending '+file.name+'...';await fetch('/upload?name='+encodeURIComponent(file.name),{method:'POST',body:file});}st.textContent='Done!';location.reload();}</script></body></html>`);
         return;
@@ -753,6 +810,17 @@ ipcMain.handle('lan:start', (_, targetFolder) => {
         ws.on('finish', () => { lanInfo.uploaded.unshift({ name: safeName, path: outPath, time: Date.now() }); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); });
         return;
       }
+      if (req.method === 'GET' && req.url.startsWith('/dl-shared/')) {
+        const idx = Number(req.url.slice('/dl-shared/'.length));
+        const target = sharedPaths[idx];
+        if (target && fs.existsSync(target)) {
+          const safeName = path.basename(target).replace(/"/g, '');
+          const st = fs.statSync(target);
+          res.writeHead(200, { 'Content-Disposition': `attachment; filename="${safeName}"`, 'Content-Length': st.size });
+          fs.createReadStream(target).pipe(res);
+          return;
+        }
+      }
       if (req.method === 'GET' && req.url.startsWith('/dl/')) {
         const safeName = path.basename(decodeURIComponent(req.url.slice(4)));
         const target = path.join(dropDir, safeName);
@@ -760,7 +828,17 @@ ipcMain.handle('lan:start', (_, targetFolder) => {
       }
       res.writeHead(404); res.end('Not found');
     });
-    lanServer.listen(0, '0.0.0.0', () => { lanInfo = { active: true, url: `http://${getLocalLanIP()}:${lanServer.address().port}`, folder: dropDir, uploaded: [] }; resolve(lanInfo); });
+    lanServer.listen(0, '0.0.0.0', () => {
+      const baseUrl = `http://${getLocalLanIP()}:${lanServer.address().port}`;
+      lanInfo = {
+        active: true,
+        url: baseUrl,
+        folder: dropDir,
+        uploaded: [],
+        sharedFiles: sharedPaths.map((fp, i) => ({ name: path.basename(fp), url: `${baseUrl}/dl-shared/${i}` }))
+      };
+      resolve(lanInfo);
+    });
   });
 });
 ipcMain.handle('lan:stop', () => { if (lanServer) { try { lanServer.close(); } catch {} lanServer = null; } lanInfo.active = false; return lanInfo; });

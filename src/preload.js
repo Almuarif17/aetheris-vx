@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
 
   // App Version & Delta Auto-Updater
   getAppVersion: () => ipcRenderer.invoke('app:version'),
+  getAppMeta: () => ipcRenderer.invoke('app:meta'),
   checkForUpdates: (feedUrl) => ipcRenderer.invoke('updater:check', feedUrl),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdateNow: () => ipcRenderer.invoke('updater:install'),
@@ -17,6 +18,9 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
   minimize: () => ipcRenderer.invoke('win:minimize'),
   maximize: () => ipcRenderer.invoke('win:maximize'),
   close: () => ipcRenderer.invoke('win:close'),
+  openExternalUrl: (url) => ipcRenderer.invoke('shell:open-external', url),
+  copyPaths: (paths) => ipcRenderer.invoke('fs:copy-paths-to-clipboard', paths),
+  copyFileObjects: (paths) => ipcRenderer.invoke('fs:copy-file-objects', paths),
   setFullscreen: (flag) => ipcRenderer.invoke('win:fullscreen', flag),
   isFullscreen: () => ipcRenderer.invoke('win:is-fullscreen'),
   setAlwaysOnTop: (flag) => ipcRenderer.invoke('win:always-on-top', flag),
@@ -41,6 +45,7 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
   extractEmbeddedSubtitle: (videoPath, track) => ipcRenderer.invoke('media:extract-embedded-sub', { videoPath, track }),
   getStreamUrl: (filePath, mode) => ipcRenderer.invoke('media:stream-url', { filePath, mode }),
   probeCodecStatus: (customPath) => ipcRenderer.invoke('media:probe-codec', customPath),
+  probeMediaFile: (filePath) => ipcRenderer.invoke('media:probe-file', filePath),
   relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
   getDemoMediaList: () => ipcRenderer.invoke('media:demos'),
 
@@ -66,9 +71,10 @@ contextBridge.exposeInMainWorld('aetherisDesktop', {
   // Persistent State
   loadState: () => ipcRenderer.invoke('state:load'),
   saveState: (state) => ipcRenderer.invoke('state:save', state),
+  saveStateSync: (state) => ipcRenderer.sendSync('state:save-sync', state),
 
   // LAN File Transfer Server
-  startLanShare: (targetFolder) => ipcRenderer.invoke('lan:start', targetFolder),
+  startLanShare: (opts) => ipcRenderer.invoke('lan:start', opts),
   stopLanShare: () => ipcRenderer.invoke('lan:stop'),
   getLanStatus: () => ipcRenderer.invoke('lan:status')
 });

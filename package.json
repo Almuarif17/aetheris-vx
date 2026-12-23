@@ -1,13 +1,14 @@
 {
   "name": "aetheris-vx",
-  "version": "2.4.0",
-  "description": "Aetheris VX — Flagship Next-Gen 3D Media & Sonic Engine for Windows 11 Pro x64 with embedded subtitle auto-detection, transparent 1x–5x hold-scroll speed dial, 3D Sonic Music Stage with fade-in/out & Windows Media Session controls, live motion previews, remappable hotkeys, minimal floating PiP, Kids Lock, Privacy Vault, and incremental delta auto-updates.",
+  "version": "2.5.0",
+  "description": "Aetheris VX v2.5.0 — Flagship 3D Media & Sonic Engine for Windows 11 x64 with full X/Y subtitle drag & two-finger pinch resize, advanced subtitle presets & styling, multi-part live grid previews, flicker-free hover-expanding sidebar, resumable episode/folder quick-play, fixed click-ready Sonic Music stage with collapsible queue, 3D left-mounted owner medallion with live GitHub repo & version auto-sync, Share/Send sheet with Wi-Fi QR beam, Command Palette (Ctrl+K), Scene Bookmarks, Sleep Timer, and incremental delta auto-updates.",
   "main": "src/main.js",
   "author": "Aetheris Labs",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
     "preview": "node src/preview-server.js",
+    "sync-version": "node scripts/sync-version.js",
     "build:win": "node scripts/build-win-installer.js"
   },
   "dependencies": {
@@ -38,7 +39,8 @@
       "!src/preview-server.js"
     ],
     "asarUnpack": [
-      "demo/**/*"
+      "demo/**/*",
+      "src/embedded-subs.js"
     ],
     "publish": [
       {

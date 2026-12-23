@@ -5,15 +5,41 @@ const embeddedSubs = require('./embedded-subs');
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOT = path.join(__dirname, 'renderer');
+const PKG_PATH = path.join(__dirname, '..', 'package.json');
 const DEMO_DIR = path.join(__dirname, '..', 'demo');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 
+function readAppMeta() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
+    const publishUrl = (pkg.build && pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].url)
+      || 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/';
+    return {
+      name: (pkg.build && pkg.build.productName) || 'Aetheris VX',
+      version: String(pkg.version || '2.5.0'),
+      repo: 'Almuarif17/aetheris-vx',
+      repoUrl: 'https://github.com/Almuarif17/aetheris-vx',
+      releaseUrl: 'https://github.com/Almuarif17/aetheris-vx/releases/latest',
+      feedUrl: publishUrl
+    };
+  } catch {
+    return {
+      name: 'Aetheris VX',
+      version: '2.5.0',
+      repo: 'Almuarif17/aetheris-vx',
+      repoUrl: 'https://github.com/Almuarif17/aetheris-vx',
+      releaseUrl: 'https://github.com/Almuarif17/aetheris-vx/releases/latest',
+      feedUrl: 'https://github.com/Almuarif17/aetheris-vx/releases/latest/download/'
+    };
+  }
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.yml': 'text/yaml; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.mp4': 'video/mp4',
+  '.yml': 'text/yaml; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.mp4': 'video/mp4',
   '.mp3': 'audio/mpeg', '.srt': 'text/plain; charset=utf-8',
   '.exe': 'application/vnd.microsoft.portable-executable', '.blockmap': 'application/octet-stream'
 };
@@ -43,13 +69,20 @@ const server = http.createServer((req, res) => {
   const parsed = new URL(req.url || '/', 'http://127.0.0.1');
   const urlPath = decodeURIComponent(parsed.pathname);
 
+  if (urlPath === '/api/app-meta') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(readAppMeta()));
+    return;
+  }
+
   if (urlPath === '/api/exe-info') {
-    const setupName = 'Aetheris-VX-Setup-2.4.0-Win11-x64.exe';
+    const meta = readAppMeta();
+    const setupName = `Aetheris-VX-Setup-${meta.version}-Win11-x64.exe`;
     const setupPath = path.join(DIST_DIR, setupName);
     const exists = fs.existsSync(setupPath);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({
-      exists, name: setupName, version: '2.4.0',
+      exists, name: setupName, version: meta.version,
       hasBlockmap: fs.existsSync(setupPath + '.blockmap'),
       size: exists ? fs.statSync(setupPath).size : 0,
       downloadUrl: exists ? `/dist/${setupName}` : ''
@@ -86,4 +119,5 @@ const server = http.createServer((req, res) => {
   serveFile(req, res, target);
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log(`Aetheris VX v2.1 Live Preview ready on http://0.0.0.0:${PORT}`));
+const initialMeta = readAppMeta();
+server.listen(PORT, '0.0.0.0', () => console.log(`${initialMeta.name} v${initialMeta.version} Live Preview ready on http://0.0.0.0:${PORT}`));
