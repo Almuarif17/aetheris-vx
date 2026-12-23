@@ -7,6 +7,8 @@ const crypto = require('crypto');
 const ROOT = path.resolve(__dirname, '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const VERSION = PKG.version;
+// Ensure NSIS fallback and index.html initial metadata always match package.json
+try { execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'sync-version.js')], { stdio: 'inherit' }); } catch {}
 const DIST = path.join(ROOT, 'dist');
 const UNPACKED = path.join(DIST, 'win-unpacked');
 const ICON = path.join(ROOT, 'assets', 'icon.ico');
@@ -61,6 +63,7 @@ const nsisEnv = useCached ? { ...process.env, NSISDIR: nsisRoot } : { ...process
 console.log('\n=== Compiling Modern UI 2 NSIS Setup Wizard (Per-File LZMA for Optimal Delta Patches) ===\n');
 execFileSync(makensis, [
   '-V2',
+  `-DAPP_VERSION=${VERSION}`,
   `-DOUT_FILE=${OUT_EXE}`,
   `-DUNPACKED_DIR=${UNPACKED}`,
   `-DICON_FILE=${ICON}`,

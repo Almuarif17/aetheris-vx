@@ -17,6 +17,7 @@ window.AetherisAudio = (() => {
 
   let ctx = null;
   const attachedEls = new WeakMap(); // mediaEl -> { source, fadeGain }
+  const fadeState = new WeakMap();   // mediaEl -> { gen, timer }
   let filters = [];
   let masterGain = null;
   let compressor = null;
@@ -83,36 +84,60 @@ window.AetherisAudio = (() => {
     }
   }
 
-  // Smooth Fade-In for Music (zero pops/clicks!)
-  function fadeIn(mediaEl, durationSec = 1.1) {
+  function cancelFade(mediaEl) {
+    const st = fadeState.get(mediaEl);
+    if (st) {
+      st.gen += 1;
+      if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      return st;
+    }
+    const created = { gen: 1, timer: null };
+    fadeState.set(mediaEl, created);
+    return created;
+  }
+
+  // Smooth Fade-In for Music (zero pops/clicks, cancels any pending fadeOut!)
+  function fadeIn(mediaEl, durationSec = 0.65) {
+    cancelFade(mediaEl);
     init(mediaEl);
     const bus = attachedEls.get(mediaEl);
-    if (!bus || !ctx) { mediaEl.play().catch(() => {}); return; }
+    if (!bus || !ctx || ctx.state !== 'running') {
+      if (bus && ctx) {
+        try { bus.fadeGain.gain.cancelScheduledValues(ctx.currentTime); bus.fadeGain.gain.setValueAtTime(1.0, ctx.currentTime); } catch {}
+      }
+      mediaEl.play().catch(() => {});
+      return;
+    }
     const now = ctx.currentTime;
     bus.fadeGain.gain.cancelScheduledValues(now);
-    bus.fadeGain.gain.setValueAtTime(0.001, now);
+    bus.fadeGain.gain.setValueAtTime(Math.max(0.01, Math.min(1, bus.fadeGain.gain.value || 0.01)), now);
     mediaEl.play().catch(() => {});
     bus.fadeGain.gain.linearRampToValueAtTime(1.0, now + Math.max(0.05, durationSec));
   }
 
-  // Smooth Fade-Out for Music before pausing or switching tracks!
-  function fadeOut(mediaEl, durationSec = 0.75, onDone) {
+  // Smooth Fade-Out for Music before pausing or switching tracks (race-safe & cancellable!)
+  function fadeOut(mediaEl, durationSec = 0.35, onDone) {
+    const st = cancelFade(mediaEl);
+    const myGen = st.gen;
     const bus = attachedEls.get(mediaEl);
-    if (!bus || !ctx || mediaEl.paused) {
+    if (!bus || !ctx || ctx.state !== 'running' || mediaEl.paused) {
       mediaEl.pause();
+      if (bus && ctx) { try { bus.fadeGain.gain.cancelScheduledValues(ctx.currentTime); bus.fadeGain.gain.setValueAtTime(1.0, ctx.currentTime); } catch {} }
       if (onDone) onDone();
       return;
     }
     const now = ctx.currentTime;
     const dur = Math.max(0.05, durationSec);
     bus.fadeGain.gain.cancelScheduledValues(now);
-    bus.fadeGain.gain.setValueAtTime(bus.fadeGain.gain.value, now);
+    bus.fadeGain.gain.setValueAtTime(Math.max(0.001, bus.fadeGain.gain.value), now);
     bus.fadeGain.gain.linearRampToValueAtTime(0.001, now + dur);
-    setTimeout(() => {
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      if (st.gen !== myGen) return; // Cancelled by newer Play/Switch!
       mediaEl.pause();
-      if (ctx) bus.fadeGain.gain.setValueAtTime(1.0, ctx.currentTime);
+      if (ctx) { try { bus.fadeGain.gain.cancelScheduledValues(ctx.currentTime); bus.fadeGain.gain.setValueAtTime(1.0, ctx.currentTime); } catch {} }
       if (onDone) onDone();
-    }, Math.round(dur * 1000) + 20);
+    }, Math.round(dur * 1000) + 15);
   }
 
   function applyCompressorSettings() {
@@ -240,12 +265,13 @@ window.AetherisAudio = (() => {
       c.fillStyle = halo;
       c.beginPath(); c.arc(cx, cy, baseR * 2.2, 0, Math.PI * 2); c.fill();
 
-      // 64 Radial 3D Frequency Spikes
-      const rays = 64;
+      // 64 Mirrored Radial 3D Frequency Spikes (balanced 360° halo instead of lopsided bass spikes!)
+      const rays = 64, half = rays / 2;
       for (let i = 0; i < rays; i++) {
         const angle = (i / rays) * Math.PI * 2 + rot;
-        const raw = data[Math.floor((i / rays) * (data.length * 0.72))] || 0;
-        const len = 8 + (raw / 255) * (baseR * 0.82);
+        const mirrorIdx = i < half ? i : (rays - 1 - i);
+        const raw = data[Math.floor((mirrorIdx / half) * (data.length * 0.65))] || 0;
+        const len = 8 + (raw / 255) * (baseR * 0.64);
         const x1 = cx + Math.cos(angle) * (baseR + 6);
         const y1 = cy + Math.sin(angle) * (baseR + 6);
         const x2 = cx + Math.cos(angle) * (baseR + 6 + len);

@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 const execFileAsync = promisify(execFile);
 
 function formatSrtTime(sec) {
@@ -233,8 +234,17 @@ function resolveFfprobe(ffmpegBin) {
   return fs.existsSync(candidate) ? candidate : null;
 }
 
+function runMp4ParserWorker(filePath, targetTrackIdx) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(__filename, { workerData: { aetherisMp4Parser: true, filePath, targetTrackIdx } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', code => { if (code !== 0) reject(new Error(`MP4 subtitle worker exited (${code})`)); });
+  });
+}
+
 async function listEmbeddedSubtitles(filePath, ffmpegBin) {
-  if (!filePath || !fs.existsSync(filePath)) return [];
+  if (!filePath) return [];
 
   // 1) Try async FFprobe first (ZERO Main-Process event loop blocking!)
   const ffprobeBin = resolveFfprobe(ffmpegBin);
@@ -275,13 +285,14 @@ async function listEmbeddedSubtitles(filePath, ffmpegBin) {
   // 2) Pure-Node Zero-Dependency MP4/MOV/M4V Fallback
   const ext = path.extname(filePath).toLowerCase();
   if (['.mp4', '.m4v', '.mov'].includes(ext)) {
-    return inspectAndExtractMp4Subtitles(filePath, null).tracks;
+    try { return (await runMp4ParserWorker(filePath, null)).tracks || []; }
+    catch { return []; }
   }
   return [];
 }
 
 async function extractEmbeddedSubtitle(filePath, track, ffmpegBin) {
-  if (!filePath || !fs.existsSync(filePath) || !track) return null;
+  if (!filePath || !track) return null;
 
   if (track.engine === 'ffmpeg' && ffmpegBin) {
     try {
@@ -300,10 +311,20 @@ async function extractEmbeddedSubtitle(filePath, track, ffmpegBin) {
 
   const ext = path.extname(filePath).toLowerCase();
   if (['.mp4', '.m4v', '.mov'].includes(ext)) {
-    const res = inspectAndExtractMp4Subtitles(filePath, track.index || 0);
-    if (res.srt) return { content: res.srt, ext: 'srt' };
+    try {
+      const res = await runMp4ParserWorker(filePath, track.index || 0);
+      if (res.srt) return { content: res.srt, ext: 'srt' };
+    } catch {}
   }
   return null;
+}
+
+// The pure-Node MP4 sample reader uses sync byte parsing for speed. Run it in an isolated
+// worker so large subtitle tracks never block the Electron Main event loop / HTTP video server.
+if (!isMainThread && workerData && workerData.aetherisMp4Parser) {
+  const result = inspectAndExtractMp4Subtitles(workerData.filePath, workerData.targetTrackIdx);
+  parentPort.postMessage(result);
+  parentPort.close();
 }
 
 module.exports = { listEmbeddedSubtitles, extractEmbeddedSubtitle };

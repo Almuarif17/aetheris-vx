@@ -238,18 +238,41 @@ window.AetherisSubtitles = (() => {
       cues = parseSrtOrVtt(content);
     }
     cues.sort((a, b) => a.start - b.start);
+    // Prefix maximum end-time lets the hot playback loop find active lines in O(log n + overlaps)
+    // instead of scanning every subtitle cue on each timeupdate (big anime subtitles can have 50K cues).
+    let maxEnd = -Infinity;
+    const prefixMaxEnd = new Array(cues.length);
+    for (let i = 0; i < cues.length; i++) {
+      maxEnd = Math.max(maxEnd, Number(cues[i].end) || cues[i].start);
+      prefixMaxEnd[i] = maxEnd;
+    }
+    Object.defineProperty(cues, '_prefixMaxEnd', { value: prefixMaxEnd, enumerable: false });
     return cues;
+  }
+
+  function upperBoundStart(cues, value) {
+    let lo = 0, hi = cues.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (cues[mid].start <= value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
   }
 
   function findActive(cues, timeSec, offsetSec = 0) {
     if (!cues || !cues.length) return [];
     const t = timeSec - offsetSec;
+    const prefix = cues._prefixMaxEnd;
+    const idx = upperBoundStart(cues, t) - 1;
+    if (idx < 0) return [];
     const active = [];
-    for (let i = 0; i < cues.length; i++) {
+    // Backtrack only while an earlier subtitle could still overlap this timestamp.
+    for (let i = idx; i >= 0 && (!prefix || prefix[i] >= t); i--) {
       const c = cues[i];
       if (t >= c.start && t <= c.end) active.push(c);
-      else if (c.start > t + 1) break;
     }
+    active.reverse();
     return active;
   }
 
@@ -257,15 +280,11 @@ window.AetherisSubtitles = (() => {
     if (!cues || !cues.length) return null;
     const t = timeSec - offsetSec;
     if (direction > 0) {
-      for (const c of cues) {
-        if (c.start > t + 0.15) return Math.max(0, c.start + offsetSec);
-      }
-    } else {
-      for (let i = cues.length - 1; i >= 0; i--) {
-        if (cues[i].start < t - 0.6) return Math.max(0, cues[i].start + offsetSec);
-      }
+      const idx = upperBoundStart(cues, t + 0.15);
+      return idx < cues.length ? Math.max(0, cues[idx].start + offsetSec) : null;
     }
-    return null;
+    const idx = upperBoundStart(cues, t - 0.6) - 1;
+    return idx >= 0 ? Math.max(0, cues[idx].start + offsetSec) : null;
   }
 
   return { parse, findActive, findAdjacentCue };
